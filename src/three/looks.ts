@@ -25,7 +25,7 @@ export const FILTERS: Filter[] = ['ink', 'pencil', 'pastel', 'blueprint'];
 export const LIVE_LOOK: Look = { mode: 'shell', filter: 'ink', width: 1.3, soft: 0, tint: 0, inner: 0.5, ink: '#3e3b38', tidy: false };
 // starting values when you pick a filter (like a game's filter presets); sliders tweak from there
 export const PRESETS: Record<Filter, Omit<Look, 'mode' | 'filter' | 'tidy'>> = {
-  ink: { width: 1.4, soft: 0.1, tint: 0, inner: 0.5, ink: '#3e3b38' },
+  ink: { width: 1.5, soft: 0.1, tint: 0, inner: 0.5, ink: '#3e3b38' },
   pencil: { width: 1.3, soft: 0.3, tint: 0.1, inner: 0.75, ink: '#3e3b38' },
   pastel: { width: 1.8, soft: 0.65, tint: 0.85, inner: 0.35, ink: '#6d6a8a' },
   blueprint: { width: 1.3, soft: 0.1, tint: 0, inner: 0.85, ink: '#f2f6ff' },
@@ -141,27 +141,38 @@ const screenFrag = /* glsl */`
     float nl = length(n);
     return nl > 1e-12 ? n / nl : vec3(0.0, 0.0, 1.0);   // no NaNs (phones draw those as black specks)
   }
-  // how much of a line this pixel gets, looking r pixels around it.
-  // Each neighbour is checked against the plane of this pixel's surface: far behind it = an outline
-  // (this pixel is the near side), a little off it = a fold (wall meets floor, box corner).
-  float edgeAt(vec2 uv, vec3 P, vec3 N, float r, float dist) {
+  vec2 snap(vec2 uv) { return (floor(uv / px) + 0.5) * px; }
+  // 1 / distance (along the view axis) at a pixel; 0 for open sky
+  float invZ(vec2 uv) {
+    float d = texture2D(tDepth, snap(uv)).x;
+    return d >= 1.0 ? 0.0 : -1.0 / perspectiveDepthToViewZ(d, near, far);
+  }
+  // How much line a pixel gets from one ring of neighbours r pixels away.
+  // 1/distance changes evenly across any flat surface on screen, so for each pair of opposite neighbours
+  // the mismatch says how much the surface bends or jumps here, in metres:
+  //  - neighbours much nearer: this pixel sits just outside something in front = outline. Drawn outside
+  //    the thing, like the live lines, so thin things (railings, bed bars) keep their own colour.
+  //  - a little off: a fold (wall meets floor, box corner) = inside line.
+  // Returns (outline, fold); best/nb track the nearest neighbour, whose colour tints outlines.
+  vec2 ring(vec2 uv, float iP, float r, inout float best, inout vec2 nb) {
+    float zP = 1.0 / max(iP, 1e-6);
+    float gapSil = 0.04 + zP * 0.006;                  // metres in front before it counts as an outline
+    float foot = max(r * pxAngle * zP, 1e-4);          // metres that r pixels cover at that distance
+    float t0 = mix(1.8, 0.35, inner);                  // more inside lines = gentler folds count too
     float sil = 0.0, fold = 0.0;
-    float gapSil = 0.04 + dist * 0.006;               // metres behind before it counts as an outline
-    float foot = max(r * pxAngle * dist, 1e-4);        // how many metres r pixels cover at that distance
-    float t0 = mix(1.6, 0.25, inner);                  // more inside lines = gentler folds count too
-    for (int i = 0; i < 8; i++) {
-      float a = float(i) * 0.78539816;
-      vec2 o = vec2(cos(a), sin(a)) * r * px;
-      vec3 Q = viewPos(uv + o);
-      vec3 dir = normalize(Q);
-      float den = dot(dir, N);
-      float sExp = abs(den) > 0.05 ? dot(P, N) / den : 1e9;   // where the ray would hit this pixel's plane
-      float gap = (sExp > 0.0 ? length(Q) - sExp : 1e9);
-      sil = max(sil, smoothstep(gapSil * 0.6, gapSil * 1.4, gap));
-      float g = abs(gap);
+    for (int i = 0; i < 4; i++) {
+      float ang = float(i) * 0.78539816;
+      vec2 o = vec2(cos(ang), sin(ang)) * r * px;
+      float i1 = invZ(uv + o), i2 = invZ(uv - o);
+      if (i1 > best) { best = i1; nb = uv + o; }
+      if (i2 > best) { best = i2; nb = uv - o; }
+      if (iP <= 0.0) { sil = max(sil, step(1e-9, max(i1, i2))); continue; }   // sky right next to something
+      float bend = (i1 + i2 - 2.0 * iP) / (iP * iP);
+      sil = max(sil, smoothstep(gapSil * 0.6, gapSil * 1.4, bend));
+      float g = abs(bend);
       if (g < gapSil) fold = max(fold, smoothstep(t0, t0 * 2.2, g / foot));
     }
-    return max(sil, fold * min(inner * 4.0, 1.0));
+    return vec2(sil, fold);
   }
 
   void main() {
@@ -171,24 +182,23 @@ const screenFrag = /* glsl */`
     if (look == 1) {        // pencil: lines wobble a little, like a hand drew them
       uv += (vec2(vnoise(frag * 0.035), vnoise(frag * 0.035 + 17.0)) - 0.5) * px * 2.6;
     }
-    float d0 = texture2D(tDepth, uv).x;
-    bool sky = d0 >= 1.0;
-    float e = 0.0;
-    vec3 P = viewPos(uv), N = vec3(0.0, 0.0, 1.0);
-    vec3 wp = (viewInv * vec4(P, 1.0)).xyz;   // world position, for the blueprint grid
-    vec2 fw = fwidth(wp.xz);                  // (worked out here: derivatives only behave outside if-blocks)
-    if (!sky) {
-      N = normalAt(uv, P);
-      float dist = length(P);
-      // hard: one ring at the line width; soft: three rings, so the line fades out at its edge
-      if (soft < 0.2) e = edgeAt(uv, P, N, width, dist);
-      else e = (edgeAt(uv, P, N, width * 0.45, dist) + edgeAt(uv, P, N, width, dist) + edgeAt(uv, P, N, width * 1.7, dist) * soft) / (2.0 + soft);
-      e *= 1.0 - soft * 0.35;
-    }
+    float iP = invZ(uv);
+    bool sky = iP <= 0.0;
+    float best = iP;
+    vec2 nb = uv;
+    // two rings (solid core + half-strength rim) keep the lines smooth; soft adds a wider faint ring
+    vec2 e2;
+    if (soft < 0.2) e2 = (ring(uv, iP, width * 0.75, best, nb) + ring(uv, iP, width * 1.25, best, nb)) * 0.5;
+    else e2 = (ring(uv, iP, width * 0.5, best, nb) + ring(uv, iP, width, best, nb) + ring(uv, iP, width * 1.6, best, nb) * soft) / (2.0 + soft);
+    float foldW = pow(inner, 0.5) * 0.9;                // inside lines a touch lighter than outlines
+    bool outline = e2.x >= e2.y * foldW;
+    float e = max(e2.x, e2.y * foldW) * (1.0 - soft * 0.35);
+
     float a = base.a;
     vec3 col = a > 0.0 ? base.rgb / a : vec3(0.0);   // the picture's edges come pre-multiplied: undo, grade, redo
-    vec3 own = col * 0.42;
-    vec3 lineCol = mix(ink, own, tint);
+    vec4 nbc = texture2D(tColor, snap(nb));
+    vec3 src = outline && nbc.a > 0.0 ? nbc.rgb / nbc.a : col;   // whose colour a tinted line takes
+    vec3 lineCol = mix(ink, src * 0.42, tint);
     float grain = hash(frag) * 0.6 + vnoise(frag * 0.5) * 0.4;   // fine paper texture
 
     if (look == 1) {               // pencil: greyer colours, paper grain, hatching in the shade
@@ -204,9 +214,13 @@ const screenFrag = /* glsl */`
       float l = dot(col, vec3(0.299, 0.587, 0.114));
       col = mix(col, vec3(l), 0.1);
       col = mix(col, vec3(1.0, 0.96, 0.97), 0.2);
-      lineCol = mix(ink, col * 0.38, tint);
+      lineCol = mix(ink, src * 0.38, tint);
       e = min(e * 1.35, 1.0);
     } else if (look == 3) {        // blueprint: flat blue paper, white lines, 1 m grid on floors
+      vec3 P = viewPos(uv);
+      vec3 N = sky ? vec3(0.0, 0.0, 1.0) : normalAt(uv, P);
+      vec3 wp = (viewInv * vec4(P, 1.0)).xyz;
+      vec2 fw = fwidth(wp.xz);    // fine here: every pixel takes this branch together
       float l = dot(col, vec3(0.299, 0.587, 0.114));
       vec3 deep = vec3(0.020, 0.075, 0.250), mid = vec3(0.035, 0.135, 0.420);
       vec3 wn = mat3(viewInv) * N;
@@ -221,10 +235,13 @@ const screenFrag = /* glsl */`
       a = 1.0;
       lineCol = ink;
     }
-    col = mix(col, lineCol, clamp(e, 0.0, 1.0));
-    gl_FragColor = vec4(col, a);
+    // lay the line over the picture (also over the open sky, where the picture is see-through)
+    e = clamp(e, 0.0, 1.0);
+    float outA = a + e * (1.0 - a);
+    vec3 outC = outA > 0.0 ? (col * a * (1.0 - e) + lineCol * e) / outA : vec3(0.0);
+    gl_FragColor = vec4(outC, outA);
     #include <colorspace_fragment>
-    gl_FragColor.rgb *= a;   // pre-multiply after the colour encoding, like the canvas does itself
+    gl_FragColor.rgb *= outA;   // pre-multiply after the colour encoding, like the canvas does itself
   }`;
 
 export class ScreenLines {
