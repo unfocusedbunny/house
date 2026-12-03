@@ -352,7 +352,7 @@ export default function App() {
 }
 
 // Sims-style control wheel in the bottom-left corner (Mimi's sketch, Dec 3), Storybook look (round 2 kit):
-// no casing (Mimi, Dec 3): the walls button, the floor stepper, one white dial for turn + zoom with the
+// no casing (Mimi, Dec 3), labels inside the buttons (button pass A): the walls button, the floor stepper, one white dial for turn + zoom with the
 // shutter sun as its hub, and ⋯ for the extras. Pop-outs are paper pills above it.
 // Little isometric room: walls up = closed box, cutaway = back walls tall + front walls low, down = all low.
 // Each face is [path, opacity]; the back faces are trimmed where the low front walls sit, so nothing overlaps.
@@ -420,9 +420,9 @@ function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse
   return (
     <nav className="wheel" aria-label="View" onClickCapture={onUse}>
       <button className="kr walls" aria-expanded={open === 'walls'} aria-label={`${what}: ${WALL_NAME[view.walls]}`} title={`${what} (Home / End)`} onClick={() => flip('walls')}>
-        <WallIcon m={view.walls} />
+        <WallIcon m={view.walls} />{what}
+        <svg className="caret" viewBox="0 0 20 12" aria-hidden="true"><path d="M3 10l7-7 7 7" /></svg>
       </button>
-      <span className="cap walls-cap" aria-hidden="true">{what}</span>
       {open === 'walls' && (
         <div className="fly walls-fly" role="group" aria-label={what}>
           {(['up', 'cut', 'down'] as const).map(m => (
@@ -438,12 +438,12 @@ function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse
           <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 10l7-7 7 7" /></svg>
         </button>
         <HouseIcon level={view.level} />
+        <span className="name" aria-hidden="true">{LEVELS[view.level]}</span>
         <span className="sr" aria-live="polite">{LEVELS[view.level]}</span>
         <button aria-label="Floor down" disabled={view.level === 0} onClick={() => v?.setLevel(view.level - 1)}>
           <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 2l7 7 7-7" /></svg>
         </button>
       </div>
-      <span className="cap floor-cap" aria-hidden="true">{LEVELS[view.level]}</span>
 
       <div className="dial" role="group" aria-label="Camera">
         <Sun size={30} className="hub" />

@@ -74,9 +74,9 @@ svg { flex: none; }
 .credits .signed { position: static; font-size: 13px; }
 
 /* ---------- quick tour (first visit) ---------- */
-.tour { position: absolute; z-index: 5; left: calc(12px + var(--sl)); bottom: calc(286px + var(--sb)); width: 270px; padding: 14px 16px 16px;
+.tour { position: absolute; z-index: 5; left: calc(12px + var(--sl)); bottom: calc(232px + var(--sb)); width: 270px; padding: 14px 16px 16px;
   background: var(--paper); border: var(--stroke) solid var(--ink); border-radius: 18px; box-shadow: var(--shadow); animation: pop .18s cubic-bezier(.3, 1.4, .6, 1); transform-origin: 30% 100%; }
-.tour::after { content: ''; position: absolute; left: 128px; bottom: -11px; width: 18px; height: 18px; background: var(--paper); border-right: var(--stroke) solid var(--ink); border-bottom: var(--stroke) solid var(--ink); transform: rotate(45deg); }
+.tour::after { content: ''; position: absolute; left: 50px; bottom: -11px; width: 18px; height: 18px; background: var(--paper); border-right: var(--stroke) solid var(--ink); border-bottom: var(--stroke) solid var(--ink); transform: rotate(45deg); }
 .tour h2 { font: 650 19px/1 var(--display); font-variation-settings: 'SOFT' 100, 'WONK' 1; margin: 0 0 10px; }
 .tour ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
 .tour li { display: grid; grid-template-columns: 26px 1fr; align-items: center; gap: 10px; font: 700 14px/1.25 var(--ui); }
@@ -86,38 +86,38 @@ svg { flex: none; }
 .tour .pill { padding: 0 20px; }
 
 /* ---------- Sims-style control wheel, bottom-left corner ---------- */
-.wheel { position: absolute; z-index: 3; left: var(--sl); bottom: var(--sb); width: 266px; height: 266px; transform-origin: 0 100%; pointer-events: none; }
+.wheel { position: absolute; z-index: 3; left: var(--sl); bottom: var(--sb); width: 250px; height: 230px; transform-origin: 0 100%; pointer-events: none; }
 .wheel > * { position: absolute; pointer-events: auto; }
-.wheel > .cap { pointer-events: none; }
 .kr { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; padding: 0; background: var(--paper); border: var(--stroke) solid var(--ink);
   box-shadow: var(--shadow); color: var(--ink); transition: transform 90ms, box-shadow 90ms; }
 .kr:hover { background: #fff; }
 .kr:active { transform: translateY(var(--lift)); box-shadow: 0 0 0 var(--ink); }
 .kr[aria-expanded=true] { background: var(--ochre); }
 .kr.sm { width: 44px; height: 44px; }
-.walls { left: 22px; bottom: 172px; }
-.walls .wall-ico { width: 30px; height: 25px; }
-.cap { font: 800 11px/1 var(--ui); letter-spacing: .09em; text-transform: uppercase; color: var(--ink); text-align: center; pointer-events: none; }
-.walls-cap { left: 14px; width: 68px; bottom: 156px; }
-.floor-cap { left: 8px; width: 80px; bottom: 8px; }
-.floors { left: 20px; bottom: 26px; width: 56px; height: 122px; border-radius: 28px; background: var(--paper); border: var(--stroke) solid var(--ink); box-shadow: var(--shadow);
+/* walls: a pill with its own word, so no label floats on the scene */
+.kr.walls { left: 16px; bottom: 166px; width: auto; height: 48px; border-radius: 24px; padding: 0 14px 0 10px; display: flex; align-items: center; gap: 8px; font: 800 15px/1 var(--ui); }
+.walls .wall-ico { width: 26px; height: 22px; }
+.walls .caret { width: 12px; height: 8px; margin-left: 2px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--press, 90ms); }
+.walls[aria-expanded=true] .caret { transform: rotate(180deg); }
+.floors { left: 16px; bottom: 16px; width: 60px; height: 138px; border-radius: 30px; background: var(--paper); border: var(--stroke) solid var(--ink); box-shadow: var(--shadow);
   display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 2px 0; }
-.floors button { border: 0; background: none; width: 100%; height: 42px; border-radius: 26px; display: grid; place-items: center; color: var(--ink); }
+.floors .name { font: 800 12px/1 var(--ui); margin: 1px 0 3px; }
+.floors button { border: 0; background: none; width: 100%; height: 40px; border-radius: 26px; display: grid; place-items: center; color: var(--ink); }
 .floors button:hover:not(:disabled) { background: #2e262214; }
-.floors button:disabled { opacity: .25; cursor: default; }
+.floors button:disabled { opacity: .3; cursor: default; }
 .floors button svg { width: 18px; height: 11px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.dial { left: 96px; bottom: 36px; width: 128px; height: 128px; border-radius: 50%; background: #fff; border: var(--stroke) solid var(--ink); box-shadow: var(--shadow); }
+.dial { left: 88px; bottom: 16px; width: 136px; height: 136px; border-radius: 50%; background: var(--paper); border: var(--stroke) solid var(--ink); box-shadow: var(--shadow); }
 .dial .hub { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .dial button { position: absolute; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; display: grid; place-items: center; color: var(--ink); }
 .dial button:hover { background: #2e262214; }
 .dial button:active { background: #2e262229; }
 .dial svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.7; stroke-linecap: round; stroke-linejoin: round; }
-.zin { left: 39px; top: 0; } .zout { left: 39px; bottom: 0; }
-.tl { left: 0; top: 39px; } .tr { right: 0; top: 39px; }
-.wmore { left: 216px; bottom: 4px; }
+.zin { left: 43px; top: 2px; } .zout { left: 43px; bottom: 2px; }
+.tl { left: 2px; top: 43px; } .tr { right: 2px; top: 43px; }
+.wmore { left: 196px; bottom: 132px; }   /* docked on the dial's edge */
 .fly { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; animation: pop .16s cubic-bezier(.3, 1.4, .6, 1); transform-origin: 0 100%; }
-.walls-fly { left: 16px; bottom: 284px; }
-.more-fly { left: 282px; bottom: 6px; }
+.walls-fly { left: 16px; bottom: 226px; }
+.more-fly { left: 252px; bottom: 120px; }
 /* sun slider: dawn to dusk track, the shutter sun as the knob */
 .sun input { width: 120px; height: 26px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; }
 .sun input::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; border: 2px solid var(--ink); background: linear-gradient(90deg, var(--ochre-soft), var(--ochre) 55%, var(--roof)); }
@@ -219,14 +219,14 @@ svg { flex: none; }
   .mini h1 { flex: 1; font-size: 19px; white-space: normal; line-height: 1.05; }
   .mini h1 .sub { display: block; font-size: 15px; }   /* too long for one line on a phone: subtitle drops below */
   .helpcard { top: calc(8px + var(--st) + 60px); left: calc(8px + var(--sl)); width: calc(100% - 16px - var(--sl) - var(--sr)); }
-  .wheel { transform: scale(.8); }
+  .wheel { transform: scale(.85); }
   .floors button { position: relative; }
   .wheel .kr::after, .dial button::after, .floors button::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
   .floors button::after { inset: -6px 0; border-radius: 0; }
-  .tour { bottom: calc(232px + var(--sb)); }
-  .tour::after { left: 100px; }
+  .tour { bottom: calc(198px + var(--sb)); }
+  .tour::after { left: 52px; }
   .signed { font-size: 13px; line-height: 1.5; text-align: right; max-width: 110px; right: calc(10px + var(--sr)); }
-  .more-fly { left: 14px; bottom: 284px; }   /* above the wheel: no room beside it */
+  .more-fly { left: 14px; bottom: 236px; }   /* above the wheel: no room beside it */
   .toast { bottom: auto; top: calc(var(--st) + 68px); }
   .find .toast { top: calc(var(--st) + 124px); }
   /* parked find panel */
@@ -245,8 +245,8 @@ svg { flex: none; }
 /* ---------- short screens (phone on its side) ---------- */
 @media (max-height: 520px) {
   .wheel { transform: scale(.7); }
-  .walls-fly { left: 282px; bottom: 120px; }
-  .more-fly { left: 282px; bottom: 6px; }
+  .walls-fly { left: 252px; bottom: 60px; }
+  .more-fly { left: 252px; bottom: 6px; }
   .tour { left: calc(196px + var(--sl)); bottom: calc(10px + var(--sb)); }
   .tour::after { display: none; }
   .toast { bottom: auto; top: calc(var(--st) + 68px); }
