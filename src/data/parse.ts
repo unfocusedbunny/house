@@ -11,6 +11,15 @@ const FLOOR_WORDS: Record<string, Level> = { upstairs: 1, up: 1, downstairs: 0, 
 export const words = (s: string) =>
   s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w && !STOP.has(w));
 
+/** Pulls a "#category" out of what you typed: "ski boots #clothes" -> Clothes. It starts with a letter,
+ *  so "Box #3" stays a name. */
+export function takeCategory(text: string): { text: string; category: string | null } {
+  const m = text.match(/(?:^|\s)#(\p{L}[\p{L}\p{N}-]{0,39})(?=\s|$)/u);
+  if (!m) return { text, category: null };
+  const c = m[1].replace(/-/g, ' ');
+  return { text: text.replace(m[0], ' ').replace(/\s+/g, ' ').trim(), category: c.charAt(0).toUpperCase() + c.slice(1) };
+}
+
 /** Splits "item → place". Returns null when there's no place part (yet). */
 export function splitAdd(text: string): { item: string; place: string } | null {
   let last: RegExpExecArray | null = null;
@@ -50,12 +59,13 @@ export function confidentSpot(ranked: { spot: SpotDef; score: number }[]) {
   return a.spot;
 }
 
+// a thing matches on its name or its category ("clothes" finds everything filed under Clothes)
 export function searchItems(query: string, items: Item[]) {
   const q = words(query);
   if (!q.length) return [];
   return items
     .map(it => {
-      const w = words(it.name);
+      const w = words(it.name + ' ' + (it.category ?? ''));
       const hits = q.filter(x => w.some(y => wordHit(x, y))).length;
       return { it, score: hits / q.length };
     })

@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { HouseView, LEVELS, SUNS, type Level, type ViewState } from './three/HouseView';
-import { SPOTS, spotById, type SpotDef } from './data/spots';
-import { DemoStore, type Item, type Store } from './data/store';
-import { confidentSpot, rankSpots, searchItems, searchSpots, splitAdd } from './data/parse';
+import { HouseView, LEVELS, SUNS, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
+import { SPOTS, type SpotDef } from './data/spots';
+import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
+import { confidentSpot, rankSpots, searchItems, searchSpots, splitAdd, takeCategory } from './data/parse';
 import Lab from './Lab';
 
 const MODEL = '/model/manifest.json';
-// The find / add panel is parked while Mimi reworks it (Dec 3): flip to true to bring it back.
-const FIND = false;
 // line style lab for the outline experiments: add ?lab to the link (always on in branch previews)
 const LAB = typeof location !== 'undefined' && (new URLSearchParams(location.search).has('lab') || /-git-/.test(location.hostname));
 type SpotMeta = { level: Level; indoor: boolean; found: boolean };
@@ -18,6 +16,13 @@ const loadSupa = () => import('./data/supa');
 // the quick tour shows once per device (Mimi, Dec 3); the ? card can bring it back
 const TOUR_KEY = 'ow-tour-seen';
 const seenTour = () => { try { return localStorage.getItem(TOUR_KEY) === '1'; } catch { return false; } };
+// the dots on the storage spots: on unless you switched them off on this device
+const DOTS_KEY = 'ow-dots';
+const dotsOnAtStart = () => { try { return localStorage.getItem(DOTS_KEY) !== 'off'; } catch { return true; } };
+const NEW_PIN = 'pin-new';   // the pin you're dropping right now, before it has a name
+const wide = () => window.innerWidth >= 820;
+// how much of the screen the find card covers, so a found spot lands where you can still see it
+const cardInsets = () => (wide() ? { right: 412, bottom: 0 } : { right: 0, bottom: Math.min(window.innerHeight * 0.5, 440) });
 
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -31,9 +36,13 @@ export default function App() {
   const [email, setEmail] = useState<string | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
+  const [customs, setCustoms] = useState<CustomSpot[]>([]);
   const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);   // the search box has focus
   const [spotId, setSpotId] = useState<string | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
+  const [dots, setDots] = useState(dotsOnAtStart);
+  const [placing, setPlacing] = useState<null | { at: PinDef | null }>(null);   // Drop a pin: waiting for a tap, then naming it
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const say = (text: string, undo?: () => void) => setToast({ text, undo });
   const [curtain, setCurtain] = useState(true);
@@ -50,15 +59,20 @@ export default function App() {
   const endTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* private mode: it just shows again next time */ } };
 
   useEffect(() => store.subscribe(setItems), [store]);
+  useEffect(() => store.subscribeSpots(setCustoms), [store]);
 
   // ---------- login: the real list replaces the demo while someone is logged in ----------
   const real = useRef<{ store: Store & { stop(): void }; userId: string } | null>(null);
   const authOn = useRef(false);
+  const closeAll = useCallback(() => {
+    setSpotId(null); setItemId(null); setPlacing(null);
+    const v = viewRef.current;
+    if (v) { v.placing = false; v.focusSpot(null); }
+  }, []);
   const toDemo = useCallback(() => {
     real.current?.store.stop(); real.current = null;
-    setEmail(null); setStore(new DemoStore()); setSpotId(null); setItemId(null);
-    viewRef.current?.focusSpot(null);
-  }, []);
+    setEmail(null); setStore(new DemoStore()); closeAll();
+  }, [closeAll]);
   const startAuth = useCallback(async () => {
     if (authOn.current) return;
     authOn.current = true;
@@ -74,16 +88,20 @@ export default function App() {
       real.current?.store.stop();
       const st = new m.SupaStore();
       real.current = { store: st, userId: session.user.id };
-      await st.start();
+      try { await st.start(); } catch (e) {
+        if (real.current?.store === st) real.current = null;   // so the next try starts fresh
+        st.stop();
+        throw e;
+      }
       if (real.current?.store !== st) return;   // replaced while loading
-      setEmail(session.user.email ?? 'you'); setStore(st); setSpotId(null); setItemId(null); setLoginOpen(false);
+      setEmail(session.user.email ?? 'you'); setStore(st); closeAll(); setLoginOpen(false);
       if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
     };
     // fires once with the current session, then on log in / log out (also from other tabs)
     m.supa().auth.onAuthStateChange((_ev, session) => {
       setTimeout(() => apply(session).catch(e => say('Login trouble: ' + (e.message || e))), 0);
     });
-  }, [toDemo]);
+  }, [toDemo, closeAll]);
   useEffect(() => { if (hasSession()) startAuth().catch(e => say('Login trouble: ' + (e.message || e))); }, [startAuth]);
 
   const logout = async () => {
@@ -94,34 +112,160 @@ export default function App() {
   };
   const safely = (p: Promise<unknown>) => p.catch(e => say(String(e.message || e)));
 
+  // ---------- the 3D house ----------
+  const openSpot = useRef<(id: string | null) => void>(() => {});
   useEffect(() => {
     const v = new HouseView(stageRef.current!);
     viewRef.current = v;
     if (location.search.includes('debug')) (window as unknown as { house: HouseView }).house = v;
     v.onState = setView;
-    if (FIND) {
-      // tapping a spot opens it; tapping empty space closes it (and leaves what you typed alone)
-      v.onSpotClick = id => { setSpotId(id); setItemId(null); if (id) setQuery(''); v.focusSpot(id, false); };
-      v.onSpots = info => setMeta(Object.fromEntries(info.map(i => [i.id, i])));
-    }
+    // tapping a spot opens it; tapping empty space closes it (and leaves what you typed alone)
+    v.onSpotClick = id => openSpot.current(id);
+    v.onSpots = info => setMeta(m => ({ ...m, ...Object.fromEntries(info.map(i => [i.id, i])) }));
+    v.onPlace = at => {
+      if (!at) { say('Tap a floor or a piece of furniture'); return; }
+      setPlacing({ at });   // placing stays on: another tap moves the pin before you save it
+    };
     v.load(MODEL, setProgress)
       .then(() => {
-        if (!FIND) return;
         const info = v.registerSpots(SPOTS);
-        setMeta(Object.fromEntries(info.map(i => [i.id, i])));
+        setMeta(m => ({ ...m, ...Object.fromEntries(info.map(i => [i.id, i])) }));
         const missing = info.filter(i => !i.found).map(i => i.id);
         if (missing.length) console.warn('Spots not in the model yet:', missing);
       })
       .catch(e => { console.error(e); setLoadError('The house could not load. Try reloading.'); });
     return () => v.dispose();
   }, []);
+  const ready = !!view?.ready;
 
+  // your own pins (and the one you're dropping) go into the 3D view as spots
+  useEffect(() => {
+    const v = viewRef.current;
+    if (!v || !ready) return;
+    const list: PinDef[] = customs.filter(c => c.pos).map(c => ({ id: c.id, pos: c.pos!, level: c.level ?? 0 }));
+    if (placing?.at) list.push({ ...placing.at, id: NEW_PIN });
+    const info = v.setPins(list);
+    setMeta(m => {
+      const n = Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith('pin-')));
+      for (const i of info) n[i.id] = i;
+      return n;
+    });
+  }, [customs, placing, ready]);
+
+  // all the spots: built-in ones (with your new names) and your own pins
+  const spots = useMemo(() => {
+    const named = new Map(customs.map(c => [c.id, c.name]));
+    const built: SpotDef[] = SPOTS.filter(s => meta[s.id]?.found).map(s => {
+      const n = named.get(s.id);
+      return n ? { ...s, label: n, aliases: [...s.aliases, s.label] } : s;   // the old name still finds it
+    });
+    const mine: SpotDef[] = customs.filter(c => c.pos && meta[c.id]).map(c => ({ id: c.id, label: c.name, room: '', object: '', aliases: [], mine: true }));
+    return [...built, ...mine];
+  }, [customs, meta]);
+  const spotOf = useMemo(() => new Map(spots.map(s => [s.id, s])), [spots]);
+  const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? FLOOR_NAME[m.level] : 'garden'; };
+  const categories = useMemo(() => {
+    const used = new Set(items.map(i => i.category).filter((c): c is string => !!c));
+    return [...new Set([...CATEGORIES, ...used])].sort((a, b) => a.localeCompare(b));
+  }, [items]);
+
+  // ---------- opening a spot, searching, adding ----------
+  const go = (sid: string, iid: string | null = null) => {
+    const v = viewRef.current;
+    setSpotId(sid); setItemId(iid); setQuery(''); setPlacing(null);
+    inputRef.current?.blur();
+    if (v) { v.placing = false; v.insets = cardInsets(); v.focusSpot(sid, true); }
+  };
+  openSpot.current = id => {
+    const v = viewRef.current;
+    if (!v) return;
+    setSpotId(id); setItemId(null);
+    if (id) setQuery('');
+    // only move the view when the card would cover what you tapped
+    const p = id ? v.screenSpots().get(id) : undefined, ins = cardInsets();
+    const covered = !!p && (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom);
+    v.insets = ins;
+    v.focusSpot(id, covered);
+  };
+  const close = () => { setSpotId(null); setItemId(null); viewRef.current?.focusSpot(null); };
+
+  const add = async (raw: string, sid: string, tag: string | null = null) => {
+    const { text, category: c } = takeCategory(raw);
+    const category = tag ?? c, name = capital(text);
+    if (!name) { say('Type what to add first, like: winter boots → shoe rack'); return; }
+    try {
+      const it = await store.add(name, sid, category);
+      say(`Added “${name}” to ${spotOf.get(sid)?.label ?? 'it'}`);
+      go(sid, it.id);
+    } catch (e) { say(String((e as Error).message || e)); }
+  };
+
+  // what the box means right now: adding ("thing → place") or searching
+  const tagged = takeCategory(query);   // "#clothes" can go anywhere in the line
+  const adding = splitAdd(tagged.text);
+  const ranked = adding ? rankSpots(adding.place, spots, id => meta[id]?.level) : [];
+  const sure = adding ? confidentSpot(ranked) : null;
+  const isAdd = !!adding;
+  const { foundItems, foundSpots, hits } = useMemo(() => {
+    const fi = !isAdd && query.trim() ? searchItems(query, items) : [];
+    const fs = !isAdd && query.trim() ? searchSpots(query, spots) : [];
+    // the spots a search points at light up; the rest fade while you type
+    return { foundItems: fi, foundSpots: fs, hits: new Set([...fi.map(i => i.spotId), ...fs.map(s => s.id)]) };
+  }, [isAdd, query, items, spots]);
+
+  const onEnter = () => {
+    if (adding && sure) add(adding.item, sure.id, tagged.category);
+    else if (!adding && foundItems[0]) go(foundItems[0].spotId, foundItems[0].id);
+    else if (!adding && foundSpots[0]) go(foundSpots[0].id);
+  };
+
+  // the results stay open while focus is in the box or in the list under it (Tab reaches the chips)
+  const blurT = useRef(0);
+  const leaveSearch = (e: React.FocusEvent) => {
+    const to = e.relatedTarget as HTMLElement | null;
+    if (to && (to === inputRef.current || to.closest('.results'))) return;
+    clearTimeout(blurT.current);
+    blurT.current = window.setTimeout(() => setSearching(false), 150);
+  };
+
+  // ---------- drop a pin ----------
+  const startPin = () => {
+    const v = viewRef.current;
+    if (!v) return;
+    close(); setQuery('');
+    v.placing = true;
+    setPlacing({ at: null });
+  };
+  const pendingGo = useRef<string | null>(null);
+  const cancelPin = () => { if (viewRef.current) viewRef.current.placing = false; setPlacing(null); };
+  const savePin = async (name: string, first: string) => {
+    const at = placing?.at;
+    if (!at) return;
+    const id = newPinId();
+    try {
+      await store.saveSpot({ id, name, pos: at.pos, level: at.level });
+      if (viewRef.current) viewRef.current.placing = false;
+      setPlacing(null);
+      if (first.trim()) { const { text, category } = takeCategory(first); if (text) await store.add(capital(text), id, category); }
+      say(`Pinned “${name}”`);
+      pendingGo.current = id;   // opens once the new pin is in the house (next render)
+    } catch (e) { say(String((e as Error).message || e)); }
+  };
+
+  // ---------- keys ----------
   // Sims 2 keys (not while typing): Page Up / Down = floors, Home / End = walls (on a MacBook: fn + arrows),
-  // arrows / WASD slide (Shift = faster), < > turn, + - zoom, M = what a drag does
+  // arrows / WASD slide (Shift = faster), < > turn, + - zoom, M = what a drag does, / = search, Esc = close
+  const escRef = useRef<() => boolean>(() => false);
+  escRef.current = () => {
+    if (placing) { cancelPin(); return true; }
+    if (spotId) { close(); return true; }
+    return false;
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const v = viewRef.current;
       if (!v || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea')) return;
+      if (e.key === 'Escape') { if (escRef.current()) e.preventDefault(); return; }
       if (v.hold(e.code, true, e.shiftKey)) { e.preventDefault(); return; }
       if (e.repeat && !['PageUp', 'PageDown'].includes(e.key)) { if ('<>,.+=-_'.includes(e.key)) e.preventDefault(); return; }
       if (e.key === 'PageUp') v.setLevel(v.state.level + 1);
@@ -147,96 +291,80 @@ export default function App() {
   }, []);
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.undo ? 5000 : 2600); return () => clearTimeout(t); }, [toast]);
-
-  const spots = useMemo(() => SPOTS.filter(s => meta[s.id]?.found !== false), [meta]);
-  const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? LEVELS[m.level] : 'Garden'; };
-
-  const go = (sid: string, iid: string | null = null) => {
-    setSpotId(sid); setItemId(iid); setQuery('');
-    inputRef.current?.blur();
-    viewRef.current?.focusSpot(sid, true);
-  };
-  const add = async (name: string, sid: string) => {
-    try {
-      const it = await store.add(name, sid);
-      say(`Added “${name}” to ${spotById.get(sid)!.label}`);
-      go(sid, it.id);
-    } catch (e) { say(String((e as Error).message || e)); }
-  };
-
-  // what the box means right now: adding ("thing → place") or searching
-  const adding = splitAdd(query);
-  const ranked = adding ? rankSpots(adding.place, spots, id => meta[id]?.level) : [];
-  const sure = adding ? confidentSpot(ranked) : null;
-  const foundItems = !adding && query.trim() ? searchItems(query, items) : [];
-  const foundSpots = !adding && query.trim() ? searchSpots(query, spots) : [];
-
-  const onEnter = () => {
-    if (adding && sure) add(capital(adding.item), sure.id);
-    else if (!adding && foundItems[0]) go(foundItems[0].spotId, foundItems[0].id);
-    else if (!adding && foundSpots[0]) go(foundSpots[0].id);
-  };
+  useEffect(() => { try { localStorage.setItem(DOTS_KEY, dots ? 'on' : 'off'); } catch { /* fine */ } }, [dots]);
 
   const v = viewRef.current;
-  const spot = spotId ? spotById.get(spotId) : undefined;
-  const ready = !!view?.ready;
+  const spot = spotId ? spotOf.get(spotId) : undefined;
   useEffect(() => { if (ready) { const t = setTimeout(() => setCurtain(false), 400); return () => clearTimeout(t); } }, [ready]);
+  useEffect(() => { if (spotId && !spotOf.has(spotId)) close(); });   // its pin was removed (here or on the other phone)
+  useEffect(() => { const id = pendingGo.current; if (id && spotOf.has(id)) { pendingGo.current = null; go(id); } });
+  // a pin tapped where the "New pin" card will cover it: slide the view so you can still see it
+  const placedAt = placing?.at;
+  useEffect(() => {
+    const v = viewRef.current;
+    if (!v || !placedAt) return;
+    const p = v.screenSpots().get(NEW_PIN), ins = cardInsets();
+    const covered = !!p && (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom);
+    if (covered) { v.insets = ins; v.focusSpot(NEW_PIN, true); }
+  }, [placedAt]);
 
-  const who = (
-    <div className="who">
-      {email ? (
-        <>
-          <span className="badge home" title={`Logged in as ${email}`}>Home</span>
-          <button className="link" onClick={logout}>Log out</button>
-        </>
-      ) : (
-        <>
-          <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>
-        </>
-      )}
-    </div>
-  );
-  const brand = (
-    <header className="brand">
-      <div>
-        <h1>Wachthaus: Finding my stuff</h1>
-        <p>A 3D map of our house</p>
-      </div>
-      {who}
-    </header>
-  );
-  const credits = (
-    <footer className="credits">
-      <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides{FIND ? ', / search' : ''}.</p>
-      <p>Built to help find my stuff in my house.</p>
-      <p className="signed">Made by Mimi with Claude</p>
-    </footer>
-  );
+  const custom = spot ? customs.find(c => c.id === spot.id) : undefined;
+  const rename = (name: string) => {
+    if (!spot) return;
+    const base = SPOTS.find(s => s.id === spot.id);
+    if (base && (!name || name === base.label)) { if (custom) safely(store.removeSpot(spot.id)); return; }   // back to its own name
+    if (!name) return;
+    safely(store.saveSpot({ id: spot.id, name, pos: custom?.pos ?? null, level: custom?.level ?? null }));
+  };
+  const removePin = () => {
+    if (!spot?.mine || !custom) return;
+    const keep = custom;
+    close();
+    safely(store.removeSpot(keep.id).then(() => say(`Removed the pin “${keep.name}”`, () => { safely(store.saveSpot(keep)); setToast(null); })));
+  };
+
+  const markers = useMemo(() => {
+    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine }));
+    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true });
+    return list;
+  }, [spots, placedAt]);
+  const sel = placing?.at ? NEW_PIN : spotId;
+  const typing = !!query.trim();
 
   return (
-    <div className={`app${FIND ? ' find' : ''}${query ? ' typing' : ''}${spot ? ' has-spot' : ''}`}>
+    <div className={`app find${typing || searching ? ' typing' : ''}${spot || placing?.at ? ' has-spot' : ''}${placing ? ' placing' : ''}`}>
       <div className="stage" ref={stageRef} aria-label="3D view of the house" />
-
-      {!FIND && (
-        <>
-          <header className="mini">
-            <h1>Wachthaus:<span className="sub"> Finding my stuff</span></h1>
-            {who}
-            <button className="helpbtn" aria-label="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => setHelp(h => !h)}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 9.2a2.9 2.9 0 1 1 4.1 2.6c-.8.4-1.3 1-1.3 1.9v.6" /><circle cx="12" cy="17.6" r=".6" /></svg>
-            </button>
-          </header>
-          {help && (
-            <section className="helpcard" id="helpcard" aria-label="Help">
-              <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house and furniture. Next: search and markers, then doors and drawers that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
-              <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides.</p>
-              <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
-              <button className="pill" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
-            </section>
-          )}
-          <p className="signed">Made by Mimi with Claude</p>
-        </>
+      {ready && v && (
+        <Markers
+          v={v} list={markers} sel={sel} hits={typing ? hits : null} dots={dots}
+          onPick={id => { if (id !== NEW_PIN) openSpot.current(id); }}
+        />
       )}
+
+      <header className="mini">
+        <h1>Wachthaus:<span className="sub"> Finding my stuff</span></h1>
+        <div className="who">
+          {email ? (
+            <>
+              <span className="badge home" title={`Logged in as ${email}`}>Home</span>
+              <button className="link" onClick={logout}>Log out</button>
+            </>
+          ) : <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>}
+        </div>
+        <button className="helpbtn" aria-label="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => setHelp(h => !h)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 9.2a2.9 2.9 0 1 1 4.1 2.6c-.8.4-1.3 1-1.3 1.9v.6" /><circle cx="12" cy="17.6" r=".6" /></svg>
+        </button>
+      </header>
+      {help && (
+        <section className="helpcard" id="helpcard" aria-label="Help">
+          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture and finding my stuff. Next: doors and drawers that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
+          <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
+          <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
+          <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
+          <button className="pill" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
+        </section>
+      )}
+      <p className="signed">Made by Mimi with Claude</p>
 
       {tour && !curtain && (
         <section className="tour" aria-label="Quick tour">
@@ -251,77 +379,104 @@ export default function App() {
         </section>
       )}
 
-      {FIND && <section className="panel" aria-label="Find and add things">
-        {brand}
-
-        <form className="search" onSubmit={e => { e.preventDefault(); onEnter(); }} role="search">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
-          <input
-            ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Escape') setQuery(''); }}
-            placeholder="Find, or add: boots → shoe rack" aria-label="Find something, or add it with thing → place"
-            autoComplete="off" enterKeyHint="go" spellCheck={false}
-          />
-          {query && <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>}
-        </form>
-
-        {query ? (
-          <div className="results">
-            {adding ? (
-              <>
-                <p className="lead">Add <b>{capital(adding.item)}</b> to…</p>
-                {sure && (
-                  <button className="row main" onClick={() => add(capital(adding.item), sure.id)}>
-                    <span>{sure.label}</span><small>{place(sure.room, where(sure.id))}</small><kbd>Enter</kbd>
-                  </button>
-                )}
-                {!sure && <p className="hint">No spot called “{adding.place}” yet. Pick one:</p>}
-                <div className="chips">
-                  {ranked.filter(r => r.spot !== sure).slice(0, sure ? 4 : 99).map(r => (
-                    <button key={r.spot.id} className="chip" onClick={() => add(capital(adding.item), r.spot.id)}>
-                      {r.spot.label} <small>{where(r.spot.id)}</small>
+      {placing ? (
+        <div className="findbar placing-bar" role="status">
+          <span className="banner">{placing.at ? 'Name your pin' : 'Tap where it is'}</span>
+          <button className="pill" onClick={cancelPin}>Cancel</button>
+        </div>
+      ) : (
+        <div className="findbar">
+          <button className="pill tog" aria-pressed={dots} aria-label="Dots" onClick={() => setDots(d => !d)} title="Show the dots on the storage spots">
+            <PinIcon /><span className="lbl">Dots</span>
+          </button>
+          <button className="pill" aria-label="Drop a pin" onClick={startPin} title="Drop a pin for a place that isn't a cupboard or a shelf">
+            <PinPlusIcon /><span className="lbl">Drop a pin</span>
+          </button>
+          <form className="search" onSubmit={e => { e.preventDefault(); onEnter(); }} role="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
+            <input
+              ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
+              onFocus={() => { clearTimeout(blurT.current); setSearching(true); }} onBlur={leaveSearch}
+              onKeyDown={e => { if (e.key === 'Escape') { if (query) setQuery(''); else inputRef.current?.blur(); } }}
+              placeholder="Find, or add: boots → shoe rack" aria-label="Find something, or add it with thing → place"
+              autoComplete="off" enterKeyHint="go" spellCheck={false}
+            />
+            {query && <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>}
+          </form>
+          {(typing || (searching && !spot)) && (
+            <div className="results" onPointerDown={e => e.preventDefault()} onBlur={leaveSearch}>
+              {!typing ? (
+                <>
+                  <p className="lead">Find by category</p>
+                  <div className="chips">
+                    {categories.filter(c => items.some(i => i.category === c)).map(c => (
+                      <button key={c} className="chip" onClick={() => setQuery(c)}>{c}</button>
+                    ))}
+                  </div>
+                  <p className="hint">Or type what you’re looking for. To add something: <b>boots → shoe rack</b>.</p>
+                </>
+              ) : adding ? (
+                <>
+                  <p className="lead">Add <b>{capital(takeCategory(adding.item).text)}</b> to…</p>
+                  {sure && (
+                    <button className="row main" onClick={() => add(adding.item, sure.id)}>
+                      <span>{sure.label}</span><small>{place(sure.room, where(sure.id))}</small><kbd>Enter</kbd>
+                    </button>
+                  )}
+                  {!sure && <p className="hint">No spot called “{adding.place}” yet. Pick one:</p>}
+                  <div className="chips">
+                    {ranked.filter(r => r.spot !== sure).slice(0, sure ? 4 : 99).map(r => (
+                      <button key={r.spot.id} className="chip" onClick={() => add(adding.item, r.spot.id, tagged.category)}>
+                        {r.spot.label} <small>{capital(where(r.spot.id))}</small>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {foundItems.map(it => {
+                    const s = spotOf.get(it.spotId);
+                    return (
+                      <button key={it.id} className="row" onClick={() => go(it.spotId, it.id)}>
+                        <span>{it.name}{it.category && <em className="tag">{it.category}</em>}</span>
+                        <small>{s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Somewhere'}</small>
+                      </button>
+                    );
+                  })}
+                  {foundSpots.map(s => (
+                    <button key={s.id} className="row spot" onClick={() => go(s.id)}>
+                      <span>{s.label}</span><small>{place(s.room, where(s.id))}, {count(items, s.id)}</small>
                     </button>
                   ))}
-                </div>
-              </>
-            ) : (
-              <>
-                {foundItems.map(it => {
-                  const s = spotById.get(it.spotId);
-                  return (
-                    <button key={it.id} className="row" onClick={() => go(it.spotId, it.id)}>
-                      <span>{it.name}</span><small>{s?.label} · {place(s?.room ?? '', where(it.spotId))}</small>
-                    </button>
-                  );
-                })}
-                {foundSpots.map(s => (
-                  <button key={s.id} className="row spot" onClick={() => go(s.id)}>
-                    <span>{s.label}</span><small>{place(s.room, where(s.id))} · {count(items, s.id)}</small>
-                  </button>
-                ))}
-                {!foundItems.length && !foundSpots.length && (
-                  <p className="hint">Nothing called “{query.trim()}” yet. To add it, type <b>{query.trim()} → place</b>.</p>
-                )}
-              </>
-            )}
-          </div>
-        ) : spot ? (
-          <SpotCard
-            spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} spots={spots}
-            onClose={() => { setSpotId(null); setItemId(null); v?.focusSpot(null); }}
-            onAdd={name => add(name, spot.id)}
-            onMove={(id, to) => { store.move(id, to).then(() => { say(`Moved to ${spotById.get(to)!.label}`); go(to, id); }, e => say(String(e.message || e))); }}
-            onRemove={id => {
-              const it = items.find(i => i.id === id);
-              safely(store.remove(id).then(() => it && say(`Removed “${it.name}”`, () => { safely(store.add(it.name, it.spotId)); setToast(null); })));
-            }}
-          />
-        ) : (
-          <Overview spots={spots} items={items} meta={meta} onPick={id => go(id)} />
-        )}
+                  {!foundItems.length && !foundSpots.length && (
+                    <p className="hint">Nothing called “{query.trim()}” yet. To add it, type <b>{query.trim()} → place</b>.</p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
-        {credits}
-      </section>}
+      {placing?.at ? (
+        <NewPin key="new" where={where(NEW_PIN)} onSave={savePin} onCancel={cancelPin} />
+      ) : spot && !typing ? (
+        <SpotCard
+          key={spot.id}
+          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} spots={spots} categories={categories}
+          renamed={!!custom && !spot.mine}
+          onClose={close}
+          onRename={rename}
+          onRemovePin={removePin}
+          onAdd={name => add(name, spot.id)}
+          onEdit={(id, patch) => safely(store.edit(id, patch))}
+          onMove={(id, to) => { store.move(id, to).then(() => { say(`Moved to ${spotOf.get(to)?.label ?? 'there'}`); go(to, id); }, e => say(String(e.message || e))); }}
+          onRemove={id => {
+            const it = items.find(i => i.id === id);
+            safely(store.remove(id).then(() => it && say(`Removed “${it.name}”`, () => { safely(store.add(it.name, it.spotId, it.category)); setToast(null); })));
+          }}
+        />
+      ) : null}
 
       {view && <Wheel view={view} v={v} onUse={tour ? endTour : undefined} />}
       {LAB && <Lab v={v} ready={ready} appLook={view?.look} />}
@@ -504,62 +659,189 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
   );
 }
 
+
+// ---------- find my stuff ----------
+const PinIcon = () => (
+  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" opacity=".35" /><circle cx="12" cy="12" r="3.6" /></svg>
+);
+const PinPlusIcon = () => (
+  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 21.5S3.5 14.9 3.5 10.2a6.5 6.5 0 0 1 11.6-4" /><circle cx="10" cy="10.2" r="2.2" /><path d="M18.5 9v8M14.5 13h8" /></svg>
+);
+
+// Dots on the storage spots, in the style of Mimi's cell model: a white dot with an ink outline in a soft halo.
+// They follow the house every frame it's drawn; React only re-renders when the list changes.
+// The open one is ink, your own pins have a dashed halo, search matches stay strong while the rest fade.
+function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const { v } = p;
+  useEffect(() => {
+    const pts = new Map<string, ScreenSpot>();
+    const draw = () => {
+      v.screenSpots(pts);
+      for (const el of box.current?.children ?? []) {
+        const b = el as HTMLElement, q = pts.get(b.dataset.id!);
+        const show = !!q?.on && b.dataset.want === '1';
+        if (b.hidden !== !show) b.hidden = !show;
+        if (show) b.style.transform = `translate3d(${q!.x.toFixed(1)}px, ${q!.y.toFixed(1)}px, 0)`;
+      }
+    };
+    draw();
+    // nothing to show (dots off, nothing open or found): no work per frame, and no wall check either
+    if (!p.dots && !p.sel && !p.hits?.size) return;
+    v.onFrame = draw;
+    return () => { if (v.onFrame === draw) v.onFrame = undefined; };
+  }, [v, p.list, p.sel, p.hits, p.dots]);
+  return (
+    <div className="markers" ref={box}>
+      {p.list.map(m => {
+        const sel = m.id === p.sel, hit = !!p.hits?.has(m.id);
+        // switched off: only the open one and search matches stay
+        const want = sel || hit || p.dots;
+        const dim = !!p.hits?.size && !hit && !sel;
+        return (
+          <button
+            key={m.id} data-id={m.id} data-want={want ? '1' : '0'} hidden
+            className={`mk${sel ? ' sel' : ''}${hit ? ' hit' : ''}${dim ? ' dim' : ''}${m.mine ? ' mine' : ''}`}
+            aria-label={m.label} onClick={() => p.onPick(m.id)}
+          >
+            <i /><span className="tip" aria-hidden="true">{m.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function SpotCard(p: {
-  spot: SpotDef; where: string; items: Item[]; hi: string | null; spots: SpotDef[];
-  onClose: () => void; onAdd: (name: string) => void; onMove: (id: string, to: string) => void; onRemove: (id: string) => void;
+  spot: SpotDef; where: string; items: Item[]; hi: string | null; spots: SpotDef[]; categories: string[]; renamed: boolean;
+  onClose: () => void; onRename: (name: string) => void; onRemovePin: () => void; onAdd: (name: string) => void;
+  onEdit: (id: string, patch: ItemEdit) => void; onMove: (id: string, to: string) => void; onRemove: (id: string) => void;
 }) {
   const [text, setText] = useState('');
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState(p.spot.label);
+  const [open, setOpen] = useState<string | null>(null);   // the thing you're editing
+  const sub = p.spot.mine ? `Your pin, ${p.where}` : place(p.spot.room, p.where);
+  const named = useRef(false);   // Enter or Escape already ended this rename (the input's blur comes after)
+  const startNaming = () => { named.current = false; setName(p.spot.label); setNaming(true); };
+  const saveName = () => { if (named.current) return; named.current = true; setNaming(false); const n = name.trim(); if (n !== p.spot.label) p.onRename(n); };
   return (
-    <div className="spotcard">
+    <section className="card" aria-label={p.spot.label}>
+      <div className="grab" aria-hidden="true" />
       <div className="head">
-        <div><h2>{p.spot.label}</h2><p>{place(p.spot.room, p.where)}</p></div>
-        <button className="x" aria-label="Close" onClick={p.onClose}>×</button>
+        {naming ? (
+          <form className="namefield" onSubmit={e => { e.preventDefault(); saveName(); }}>
+            <input autoFocus value={name} onChange={e => setName(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Escape') { named.current = true; setNaming(false); } }}
+              aria-label="New name" maxLength={80} placeholder={p.spot.mine ? 'Name this pin' : 'Leave empty for the old name'} />
+          </form>
+        ) : (
+          <div>
+            <h2>{p.spot.label}</h2>
+            <p className="sub">{sub}</p>
+          </div>
+        )}
+        <div className="tools">
+          {!naming && <button className="iconbtn" aria-label={`Rename ${p.spot.label}`} title="Rename" onClick={startNaming}><PenIcon /></button>}
+          <button className="iconbtn" aria-label="Close" onClick={p.onClose}>×</button>
+        </div>
       </div>
       {p.items.length ? (
-        <ul>
+        <ul className="things">
           {p.items.map(it => (
-            <li key={it.id} className={it.id === p.hi ? 'hi' : ''}>
-              <span>{it.name}</span>
-              <select aria-label={`Move ${it.name}`} value="" onChange={e => e.target.value && p.onMove(it.id, e.target.value)}>
-                <option value="">Move…</option>
-                {p.spots.filter(s => s.id !== p.spot.id).map(s => <option key={s.id} value={s.id}>{s.label} ({s.room})</option>)}
-              </select>
-              <button className="x small" aria-label={`Remove ${it.name}`} onClick={() => p.onRemove(it.id)}>×</button>
+            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${open === it.id ? ' open' : ''}`}>
+              {open === it.id ? (
+                <ThingEditor it={it} spot={p.spot} spots={p.spots} categories={p.categories}
+                  onDone={patch => { setOpen(null); if (patch) p.onEdit(it.id, patch); }}
+                  onMove={to => { setOpen(null); p.onMove(it.id, to); }}
+                  onRemove={() => { setOpen(null); p.onRemove(it.id); }} />
+              ) : (
+                <button className="thing" onClick={() => setOpen(it.id)} aria-label={`${it.name}: change, move or remove`}>
+                  <span className="name">{it.name}</span>
+                  {it.category && <em className="tag">{it.category}</em>}
+                  {it.id === p.hi && <span className="found">found</span>}
+                  <span className="chev" aria-hidden="true">›</span>
+                </button>
+              )}
             </li>
           ))}
         </ul>
-      ) : <p className="hint">Nothing here yet.</p>}
-      <form className="addhere" onSubmit={e => { e.preventDefault(); if (text.trim()) { p.onAdd(capital(text.trim())); setText(''); } }}>
-        <input value={text} onChange={e => setText(e.target.value)} placeholder="Add something here" aria-label={`Add something to ${p.spot.label}`} enterKeyHint="done" />
+      ) : <p className="empty">Nothing here yet.</p>}
+      <form className="addhere" onSubmit={e => { e.preventDefault(); if (text.trim()) { p.onAdd(text.trim()); setText(''); } }}>
+        <input value={text} onChange={e => setText(e.target.value)} placeholder="Add something here" aria-label={`Add something to ${p.spot.label}`} enterKeyHint="done" maxLength={200} />
         <button className="pill" disabled={!text.trim()}>Add</button>
       </form>
-    </div>
+      {p.spot.mine && (
+        <div className="foot">
+          {p.items.length
+            ? <p className="hint">To remove this pin, move or remove what’s in it first.</p>
+            : <button className="link danger" onClick={p.onRemovePin}>Remove this pin</button>}
+        </div>
+      )}
+    </section>
   );
 }
 
-function Overview(p: { spots: SpotDef[]; items: Item[]; meta: Record<string, SpotMeta>; onPick: (id: string) => void }) {
-  const groups: [string, SpotDef[]][] = [
-    ['Ground', p.spots.filter(s => p.meta[s.id]?.indoor && p.meta[s.id]?.level === 0)],
-    ['Upstairs', p.spots.filter(s => p.meta[s.id]?.indoor && p.meta[s.id]?.level === 1)],
-    ['Attic', p.spots.filter(s => p.meta[s.id]?.indoor && p.meta[s.id]?.level === 2)],
-    ['Garden', p.spots.filter(s => p.meta[s.id] && !p.meta[s.id].indoor)],
-  ];
+// tap a thing: rename it, give it a category, move it somewhere else or remove it
+function ThingEditor(p: { it: Item; spot: SpotDef; spots: SpotDef[]; categories: string[]; onDone: (patch: ItemEdit | null) => void; onMove: (to: string) => void; onRemove: () => void }) {
+  const [name, setName] = useState(p.it.name);
+  const [cat, setCat] = useState(p.it.category ?? '');
+  const listId = 'cats-' + p.it.id;
+  const done = () => {
+    const patch: ItemEdit = {};
+    const n = name.trim(), c = cat.trim();
+    if (n && n !== p.it.name) patch.name = n;
+    const cc = c ? capital(c) : null;
+    if (cc !== p.it.category) patch.category = cc;
+    p.onDone(Object.keys(patch).length ? patch : null);
+  };
   return (
-    <div className="overview">
-      {groups.filter(([, l]) => l.length).map(([name, list]) => (
-        <section key={name}>
-          <h3>{name}</h3>
-          {list.map(s => (
-            <button key={s.id} className="row spot" onClick={() => p.onPick(s.id)}>
-              <span>{s.label}</span><small>{s.room} · {count(p.items, s.id)}</small>
-            </button>
-          ))}
-        </section>
-      ))}
-    </div>
+    <form className="editor" onSubmit={e => { e.preventDefault(); done(); }} onKeyDown={e => { if (e.key === 'Escape') p.onDone(null); }}>
+      <label><span>Name</span><input autoFocus value={name} onChange={e => setName(e.target.value)} maxLength={200} /></label>
+      <label><span>Category</span><input value={cat} onChange={e => setCat(e.target.value)} list={listId} placeholder="None" maxLength={40} /></label>
+      <datalist id={listId}>{p.categories.map(c => <option key={c} value={c} />)}</datalist>
+      <label><span>Move to</span>
+        <select value="" onChange={e => e.target.value && p.onMove(e.target.value)}>
+          <option value="">Stays here</option>
+          {p.spots.filter(s => s.id !== p.spot.id).map(s => <option key={s.id} value={s.id}>{s.label}{s.room ? ` (${s.room})` : ''}</option>)}
+        </select>
+      </label>
+      <div className="row-btns">
+        <button type="button" className="link danger" onClick={p.onRemove}>Remove</button>
+        <button className="pill">Done</button>
+      </div>
+    </form>
   );
 }
 
-const place = (room: string, floor: string) => (room === floor || !floor ? room : `${room} · ${floor}`);
+// after tapping the house in "Drop a pin": name the place, and optionally the first thing in it
+function NewPin(p: { where: string; onSave: (name: string, first: string) => void; onCancel: () => void }) {
+  const [name, setName] = useState('');
+  const [first, setFirst] = useState('');
+  return (
+    <section className="card" aria-label="New pin">
+      <div className="grab" aria-hidden="true" />
+      <div className="head">
+        <div><h2>New pin</h2><p className="sub">{capital(p.where)}</p></div>
+        <div className="tools"><button className="iconbtn" aria-label="Cancel" onClick={p.onCancel}>×</button></div>
+      </div>
+      <form className="editor newpin" onSubmit={e => { e.preventDefault(); if (name.trim()) p.onSave(capital(name.trim()), first); }}>
+        <label><span>What’s this place?</span><input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Behind the sofa" maxLength={80} /></label>
+        <label><span>What’s there? (optional)</span><input value={first} onChange={e => setFirst(e.target.value)} placeholder="Yoga mat" maxLength={200} /></label>
+        <div className="row-btns">
+          <button type="button" className="link" onClick={p.onCancel}>Cancel</button>
+          <button className="pill" disabled={!name.trim()}>Save pin</button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+const PenIcon = () => (
+  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z" /><path d="M13.5 7l3 3" /></svg>
+);
+
+// "Hall, ground floor", "Attic", "Garden"
+const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];
+const place = (room: string, floor: string) => (!room ? capital(floor) : !floor || room.toLowerCase() === floor ? room : `${room}, ${floor}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (items: Item[], sid: string) => { const n = items.filter(i => i.spotId === sid).length; return n === 1 ? '1 thing' : `${n} things`; };

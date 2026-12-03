@@ -2,7 +2,8 @@
 // never download it. The publishable key is public by design: the database rules
 // (only logged-in, invited people) decide who sees what.
 import { createClient, type SupabaseClient, type RealtimeChannel } from '@supabase/supabase-js';
-import type { Item, Store } from './store';
+import type { CustomSpot, Item, ItemEdit, Store } from './store';
+import type { Level } from '../three/HouseView';
 
 const URL = 'https://jjnozkalnmfxsycazcsl.supabase.co';
 const KEY = 'sb_publishable_ZymGv8XvfuM9aHBGvkFhsA_4SVsv5l-';
@@ -10,8 +11,8 @@ const KEY = 'sb_publishable_ZymGv8XvfuM9aHBGvkFhsA_4SVsv5l-';
 let client: SupabaseClient | null = null;
 export const supa = () => (client ??= createClient(URL, KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }));
 
-type Row = { id: string; name: string; spot_id: string; updated_at: string };
-const toItem = (r: Row): Item => ({ id: r.id, name: r.name, spotId: r.spot_id, updatedAt: Date.parse(r.updated_at) });
+type Row = { id: string; name: string; spot_id: string; category?: string | null; updated_at: string };
+const toItem = (r: Row): Item => ({ id: r.id, name: r.name, spotId: r.spot_id, category: r.category ?? null, updatedAt: Date.parse(r.updated_at) });
 const sortItems = (a: Item[]) => a.sort((x, y) => y.updatedAt - x.updatedAt);
 
 export async function currentEmail() {
@@ -33,17 +34,34 @@ export async function sendLoginLink(email: string) {
 // only this device logs out; the phone stays logged in when the laptop logs out
 export async function logOut() { await supa().auth.signOut({ scope: 'local' }); }
 
+// Pins, new names and categories need 03_spots.sql run once in Supabase. Until then the list still works,
+// and saving any of those says what's missing.
+const SETUP = 'This needs a one-time setup in Supabase first (03_spots.sql).';
+const missing = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === '42P01' || e.code === '42703' || e.code === 'PGRST205' || e.code === 'PGRST204' || /does not exist|schema cache/i.test(e.message ?? ''));
+
+type SpotRow = { id: string; name: string; x: number | null; y: number | null; z: number | null; level: number | null };
+const toSpot = (r: SpotRow): CustomSpot => ({
+  id: r.id, name: r.name,
+  pos: r.x === null || r.y === null || r.z === null ? null : [r.x, r.y, r.z],
+  level: r.level === null ? null : (Math.max(0, Math.min(2, r.level)) as Level),
+});
+
 export class SupaStore implements Store {
   readonly kind = 'real' as const;
   private items: Item[] = [];
+  private spots: CustomSpot[] = [];
   private subs = new Set<(items: Item[]) => void>();
+  private spotSubs = new Set<(spots: CustomSpot[]) => void>();
   private channel: RealtimeChannel | null = null;
+  private spotChannel: RealtimeChannel | null = null;
   private pending = new Map<string, Item>();   // added here, not saved yet
   private stopped = false;
   private sb = supa();
 
   async start() {
-    await this.refresh();
+    // a hiccup on the spots (pins, renames) must not stop you from seeing your things
+    await Promise.all([this.refresh(), this.refreshSpots().catch(() => {})]);
     // phone and laptop keep each other up to date; every (re)connect catches up on what was missed
     this.channel = this.sb.channel('items-' + crypto.randomUUID())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, p => {
@@ -58,44 +76,107 @@ export class SupaStore implements Store {
     document.addEventListener('visibilitychange', this.onVisible);
     return this;
   }
+  // Own channel, opened the first time the spots table answers (so also after the one-time setup is run
+  // while the app is open): a missing table must not break the items updates.
+  private listenSpots() {
+    if (this.spotChannel || this.stopped) return;
+    this.spotChannel = this.sb.channel('spots-' + crypto.randomUUID())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'spots' }, p => {
+        if (p.eventType === 'DELETE') this.spots = this.spots.filter(x => x.id !== (p.old as SpotRow).id);
+        else { const sp = toSpot(p.new as SpotRow); this.spots = [...this.spots.filter(x => x.id !== sp.id), sp]; }
+        this.emitSpots();
+      })
+      .subscribe(status => { if (status === 'SUBSCRIBED') this.refreshSpots().catch(() => {}); });
+  }
   stop() {
     this.stopped = true;
-    if (this.channel) this.sb.removeChannel(this.channel);
-    this.channel = null;
+    for (const c of [this.channel, this.spotChannel]) if (c) this.sb.removeChannel(c);
+    this.channel = this.spotChannel = null;
     document.removeEventListener('visibilitychange', this.onVisible);
   }
-  private onVisible = () => { if (!document.hidden) this.refresh().catch(() => {}); };   // catch up after the phone slept
+  private onVisible = () => { if (!document.hidden) { this.refresh().catch(() => {}); this.refreshSpots().catch(() => {}); } };   // catch up after the phone slept
 
   private async refresh() {
-    const { data, error } = await this.sb.from('items').select('id,name,spot_id,updated_at').order('updated_at', { ascending: false });
-    if (error) throw new Error(error.message);
+    const get = (cols: string) => this.sb.from('items').select(cols).order('updated_at', { ascending: false });
+    let res = await get('id,name,spot_id,category,updated_at');
+    if (missing(res.error)) res = await get('id,name,spot_id,updated_at');   // no category column yet
+    if (res.error) throw new Error(res.error.message);
     if (this.stopped) return;
-    const rows = (data as Row[]).map(toItem);
+    const rows = (res.data as unknown as Row[]).map(toItem);
     const ids = new Set(rows.map(r => r.id));
     this.items = sortItems([...rows, ...[...this.pending.values()].filter(p => !ids.has(p.id))]);
     this.emit();
   }
+  private async refreshSpots() {
+    const { data, error } = await this.sb.from('spots').select('id,name,x,y,z,level');
+    if (missing(error)) return;   // the one-time setup hasn't been run yet
+    if (error) throw new Error(error.message);
+    if (this.stopped) return;
+    this.listenSpots();
+    this.spots = (data as SpotRow[]).map(toSpot);
+    this.emitSpots();
+  }
   private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); }
+  private emitSpots() { const copy = [...this.spots]; for (const s of this.spotSubs) s(copy); }
   subscribe(cb: (items: Item[]) => void) { this.subs.add(cb); cb([...this.items]); return () => { this.subs.delete(cb); }; }
+  subscribeSpots(cb: (spots: CustomSpot[]) => void) { this.spotSubs.add(cb); cb([...this.spots]); return () => { this.spotSubs.delete(cb); }; }
 
-  async add(name: string, spotId: string) {
-    const it: Item = { id: crypto.randomUUID(), name, spotId, updatedAt: Date.now() };
+  async add(name: string, spotId: string, category: string | null = null) {
+    const it: Item = { id: crypto.randomUUID(), name, spotId, category, updatedAt: Date.now() };
     this.items = [it, ...this.items]; this.pending.set(it.id, it); this.emit();   // show it at once, save behind the scenes
-    const { error } = await this.sb.from('items').insert({ id: it.id, name, spot_id: spotId });
+    const row: Record<string, unknown> = { id: it.id, name, spot_id: spotId };
+    if (category) row.category = category;
+    const { error } = await this.sb.from('items').insert(row);
     this.pending.delete(it.id);
-    if (error) { this.items = this.items.filter(i => i.id !== it.id); this.emit(); throw new Error('Could not save: ' + error.message); }
+    if (error) { this.items = this.items.filter(i => i.id !== it.id); this.emit(); throw new Error(missing(error) ? SETUP : 'Could not save: ' + error.message); }
     return it;
   }
-  async move(id: string, spotId: string) {
-    const before = this.items;
-    this.items = sortItems(this.items.map(i => (i.id === id ? { ...i, spotId, updatedAt: Date.now() } : i))); this.emit();
-    const { error } = await this.sb.from('items').update({ spot_id: spotId }).eq('id', id);   // the database stamps the time
-    if (error) { this.items = before; this.emit(); throw new Error('Could not move it: ' + error.message); }
+  async move(id: string, spotId: string) { await this.update(id, { spotId }, { spot_id: spotId }, 'Could not move it: '); }
+  async edit(id: string, patch: ItemEdit) {
+    const row: Record<string, unknown> = {};
+    if (patch.name !== undefined) row.name = patch.name;
+    if (patch.category !== undefined) row.category = patch.category;
+    await this.update(id, patch, row, 'Could not change it: ');
+  }
+  // If saving fails, only that one thing goes back, and only if nothing newer replaced it meanwhile.
+  private async update(id: string, local: Partial<Item>, row: Record<string, unknown>, fail: string) {
+    const prev = this.items.find(i => i.id === id);
+    if (!prev) return;
+    const next = { ...prev, ...local, updatedAt: Date.now() };
+    this.items = sortItems(this.items.map(i => (i.id === id ? next : i))); this.emit();
+    const { error } = await this.sb.from('items').update(row).eq('id', id);   // the database stamps the time
+    if (error) {
+      if (this.items.includes(next)) { this.items = sortItems(this.items.map(i => (i === next ? prev : i))); this.emit(); }
+      throw new Error(missing(error) ? SETUP : fail + error.message);
+    }
   }
   async remove(id: string) {
-    const before = this.items;
+    const prev = this.items.find(i => i.id === id);
     this.items = this.items.filter(i => i.id !== id); this.emit();
     const { error } = await this.sb.from('items').delete().eq('id', id);
-    if (error) { this.items = before; this.emit(); throw new Error('Could not remove it: ' + error.message); }
+    if (error) {
+      if (prev && !this.items.some(i => i.id === id)) { this.items = sortItems([prev, ...this.items]); this.emit(); }
+      throw new Error('Could not remove it: ' + error.message);
+    }
+  }
+
+  async saveSpot(sp: CustomSpot) {
+    const prev = this.spots.find(x => x.id === sp.id);
+    this.spots = [...this.spots.filter(x => x.id !== sp.id), sp]; this.emitSpots();
+    const [x, y, z] = sp.pos ?? [null, null, null];
+    const { error } = await this.sb.from('spots').upsert({ id: sp.id, name: sp.name, x, y, z, level: sp.level });
+    if (error) {
+      if (this.spots.includes(sp)) { this.spots = this.spots.filter(x => x !== sp).concat(prev ? [prev] : []); this.emitSpots(); }
+      throw new Error(missing(error) ? SETUP : 'Could not save it: ' + error.message);
+    }
+  }
+  async removeSpot(id: string) {
+    const prev = this.spots.find(x => x.id === id);
+    this.spots = this.spots.filter(x => x.id !== id); this.emitSpots();
+    const { error } = await this.sb.from('spots').delete().eq('id', id);
+    if (error) {
+      if (prev && !this.spots.some(x => x.id === id)) { this.spots = [...this.spots, prev]; this.emitSpots(); }
+      throw new Error(missing(error) ? SETUP : 'Could not remove it: ' + error.message);
+    }
   }
 }

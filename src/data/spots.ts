@@ -2,7 +2,8 @@
 // Rename labels freely; add aliases for the words you'd actually type.
 // `from`: the side to look from (N = the door side), when the automatic guess shows its back.
 export type SpotView = { from?: 'N' | 'S' | 'E' | 'W'; el?: number };
-export type SpotDef = { id: string; label: string; room: string; object: string; aliases: string[]; view?: SpotView };
+// `mine`: a pin you dropped yourself (no furniture, just a point in the house)
+export type SpotDef = { id: string; label: string; room: string; object: string; aliases: string[]; view?: SpotView; mine?: boolean };
 
 export const SPOTS: SpotDef[] = [
   { id: 'shoe-rack', label: 'Shoe rack', room: 'Hall', object: 'Shoe_Rack', aliases: ['shoes', 'shoe shelf', 'cubbies', 'under the stairs'], view: { from: 'N', el: 24 } },
@@ -15,6 +16,7 @@ export const SPOTS: SpotDef[] = [
   { id: 'mirror-2', label: 'Mirror cabinet 2', room: 'Bathroom', object: 'Bath_Mirror_Cabinet_N', aliases: ['mirror', 'bathroom mirror'] },
   { id: 'bath-cabinet', label: 'Bathroom cabinet', room: 'Bathroom', object: 'Bath_Cabinet', aliases: ['bathroom', 'vanity', 'under the sink'], view: { from: 'N', el: 40 } },
   { id: 'bedside', label: 'Bedside tables', room: 'Bedroom', object: 'Side_Tables_Master', aliases: ['nightstand', 'bedside', 'bedroom'], view: { from: 'W', el: 45 } },
+  { id: 'wardrobe', label: 'Wardrobe', room: 'Bedroom', object: 'Wardrobe_Master', aliases: ['closet', 'clothes', 'rail', 'hanging', 'bedroom'], view: { from: 'E', el: 32 } },
   { id: 'bookcase', label: 'Bookcase', room: 'Guest room', object: 'Bookcase_Guest', aliases: ['books', 'shelf', 'guest room'], view: { from: 'W', el: 38 } },
   { id: 'attic-1', label: 'Attic drawers 1', room: 'Attic', object: 'Attic_Drawers_NW', aliases: ['attic', 'attic drawer'], view: { from: 'S' } },
   { id: 'attic-2', label: 'Attic drawers 2', room: 'Attic', object: 'Attic_Drawers_NE', aliases: ['attic', 'attic drawer'], view: { from: 'S' } },
@@ -24,4 +26,3 @@ export const SPOTS: SpotDef[] = [
   { id: 'crate', label: 'Garden crate', room: 'Garden', object: 'Crate', aliases: ['crate', 'garden'] },
 ];
 
-export const spotById = new Map(SPOTS.map(s => [s.id, s]));
