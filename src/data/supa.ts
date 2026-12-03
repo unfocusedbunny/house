@@ -40,12 +40,14 @@ const SETUP = 'This needs a one-time setup in Supabase first (03_spots.sql).';
 const missing = (e: { code?: string; message?: string } | null) =>
   !!e && (e.code === '42P01' || e.code === '42703' || e.code === 'PGRST205' || e.code === 'PGRST204' || /does not exist|schema cache/i.test(e.message ?? ''));
 
-type SpotRow = { id: string; name: string; x: number | null; y: number | null; z: number | null; level: number | null };
+type SpotRow = { id: string; name: string; x: number | null; y: number | null; z: number | null; level: number | null; hidden?: boolean | null };
 const toSpot = (r: SpotRow): CustomSpot => ({
   id: r.id, name: r.name,
   pos: r.x === null || r.y === null || r.z === null ? null : [r.x, r.y, r.z],
   level: r.level === null ? null : (Math.max(0, Math.min(2, r.level)) as Level),
+  hidden: !!r.hidden,
 });
+const SETUP_HIDE = 'Hiding dots needs a one-time setup in Supabase first (04_hidden_dots.sql).';
 
 export class SupaStore implements Store {
   readonly kind = 'real' as const;
@@ -56,6 +58,7 @@ export class SupaStore implements Store {
   private channel: RealtimeChannel | null = null;
   private spotChannel: RealtimeChannel | null = null;
   private pending = new Map<string, Item>();   // added here, not saved yet
+  private hideCol = false;   // the "hidden" column exists (04_hidden_dots.sql was run)
   private stopped = false;
   private sb = supa();
 
@@ -108,12 +111,14 @@ export class SupaStore implements Store {
     this.emit();
   }
   private async refreshSpots() {
-    const { data, error } = await this.sb.from('spots').select('id,name,x,y,z,level');
+    const get = (cols: string) => this.sb.from('spots').select(cols);
+    let { data, error } = await get('id,name,x,y,z,level,hidden');
+    if (missing(error)) { this.hideCol = false; ({ data, error } = await get('id,name,x,y,z,level')); } else if (!error) this.hideCol = true;
     if (missing(error)) return;   // the one-time setup hasn't been run yet
     if (error) throw new Error(error.message);
     if (this.stopped) return;
     this.listenSpots();
-    this.spots = (data as SpotRow[]).map(toSpot);
+    this.spots = (data as unknown as SpotRow[]).map(toSpot);
     this.emitSpots();
   }
   private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); }
@@ -161,10 +166,13 @@ export class SupaStore implements Store {
   }
 
   async saveSpot(sp: CustomSpot) {
+    if (sp.hidden && !this.hideCol) throw new Error(SETUP_HIDE);
     const prev = this.spots.find(x => x.id === sp.id);
     this.spots = [...this.spots.filter(x => x.id !== sp.id), sp]; this.emitSpots();
     const [x, y, z] = sp.pos ?? [null, null, null];
-    const { error } = await this.sb.from('spots').upsert({ id: sp.id, name: sp.name, x, y, z, level: sp.level });
+    const row: Record<string, unknown> = { id: sp.id, name: sp.name, x, y, z, level: sp.level };
+    if (this.hideCol) row.hidden = !!sp.hidden;
+    const { error } = await this.sb.from('spots').upsert(row);
     if (error) {
       if (this.spots.includes(sp)) { this.spots = this.spots.filter(x => x !== sp).concat(prev ? [prev] : []); this.emitSpots(); }
       throw new Error(missing(error) ? SETUP : 'Could not save it: ' + error.message);

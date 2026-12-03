@@ -5,7 +5,8 @@ import type { Level } from '../three/HouseView';
 export type Item = { id: string; name: string; spotId: string; category: string | null; updatedAt: number };
 export type ItemEdit = { name?: string; category?: string | null };
 // Your own changes to the spots: a pin you dropped (has `pos`), or a new name for a built-in spot (no `pos`).
-export type CustomSpot = { id: string; name: string; pos: [number, number, number] | null; level: Level | null };
+// `hidden`: its dot stays off even with Dots on (it still shows when it's open or a search finds it).
+export type CustomSpot = { id: string; name: string; pos: [number, number, number] | null; level: Level | null; hidden?: boolean };
 
 export interface Store {
   readonly kind: 'demo' | 'real';
