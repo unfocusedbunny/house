@@ -160,7 +160,7 @@ export default function App() {
     return [...built, ...mine];
   }, [customs, meta]);
   const spotOf = useMemo(() => new Map(spots.map(s => [s.id, s])), [spots]);
-  const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? LEVELS[m.level] : 'Garden'; };
+  const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? FLOOR_NAME[m.level] : 'garden'; };
   const categories = useMemo(() => {
     const used = new Set(items.map(i => i.category).filter((c): c is string => !!c));
     return [...new Set([...CATEGORIES, ...used])].sort((a, b) => a.localeCompare(b));
@@ -358,10 +358,10 @@ export default function App() {
         </div>
       ) : (
         <div className="findbar">
-          <button className="pill tog" aria-pressed={dots} onClick={() => setDots(d => !d)} title="Show the dots on the storage spots">
+          <button className="pill tog" aria-pressed={dots} aria-label="Dots" onClick={() => setDots(d => !d)} title="Show the dots on the storage spots">
             <PinIcon /><span className="lbl">Dots</span>
           </button>
-          <button className="pill" onClick={startPin} title="Drop a pin for a place that isn't a cupboard or a shelf">
+          <button className="pill" aria-label="Drop a pin" onClick={startPin} title="Drop a pin for a place that isn't a cupboard or a shelf">
             <PinPlusIcon /><span className="lbl">Drop a pin</span>
           </button>
           <form className="search" onSubmit={e => { e.preventDefault(); onEnter(); }} role="search">
@@ -399,7 +399,7 @@ export default function App() {
                   <div className="chips">
                     {ranked.filter(r => r.spot !== sure).slice(0, sure ? 4 : 99).map(r => (
                       <button key={r.spot.id} className="chip" onClick={() => add(adding.item, r.spot.id)}>
-                        {r.spot.label} <small>{where(r.spot.id)}</small>
+                        {r.spot.label} <small>{capital(where(r.spot.id))}</small>
                       </button>
                     ))}
                   </div>
@@ -431,7 +431,7 @@ export default function App() {
       )}
 
       {placing?.at ? (
-        <NewPin key="new" where={placing.at.level !== undefined ? LEVELS[placing.at.level] : ''} onSave={savePin} onCancel={cancelPin} />
+        <NewPin key="new" where={where(NEW_PIN)} onSave={savePin} onCancel={cancelPin} />
       ) : spot && !typing ? (
         <SpotCard
           key={spot.id}
@@ -691,7 +691,7 @@ function SpotCard(p: {
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState(p.spot.label);
   const [open, setOpen] = useState<string | null>(null);   // the thing you're editing
-  const sub = p.spot.mine ? `Your pin, ${p.where.toLowerCase()}` : place(p.spot.room, p.where.toLowerCase());
+  const sub = p.spot.mine ? `Your pin, ${p.where}` : place(p.spot.room, p.where);
   const saveName = () => { setNaming(false); const n = name.trim(); if (n !== p.spot.label) p.onRename(n); };
   return (
     <section className="card" aria-label={p.spot.label}>
@@ -789,7 +789,7 @@ function NewPin(p: { where: string; onSave: (name: string, first: string) => voi
     <section className="card" aria-label="New pin">
       <div className="grab" aria-hidden="true" />
       <div className="head">
-        <div><h2>New pin</h2><p className="sub">{p.where ? `On the ${p.where.toLowerCase()} floor` : ''}</p></div>
+        <div><h2>New pin</h2><p className="sub">{capital(p.where)}</p></div>
         <div className="tools"><button className="iconbtn" aria-label="Cancel" onClick={p.onCancel}>×</button></div>
       </div>
       <form className="editor newpin" onSubmit={e => { e.preventDefault(); if (name.trim()) p.onSave(capital(name.trim()), first); }}>
@@ -808,6 +808,8 @@ const PenIcon = () => (
   <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z" /><path d="M13.5 7l3 3" /></svg>
 );
 
-const place = (room: string, floor: string) => (!room ? floor : !floor || room.toLowerCase() === floor.toLowerCase() ? room : `${room}, ${floor}`);
+// "Hall, ground floor", "Attic", "Garden"
+const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];
+const place = (room: string, floor: string) => (!room ? capital(floor) : !floor || room.toLowerCase() === floor ? room : `${room}, ${floor}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (items: Item[], sid: string) => { const n = items.filter(i => i.spotId === sid).length; return n === 1 ? '1 thing' : `${n} things`; };

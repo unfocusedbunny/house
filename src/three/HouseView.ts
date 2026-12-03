@@ -130,6 +130,8 @@ export class HouseView {
   private dragging = false;
   private ro: ResizeObserver;
   private raycaster = new THREE.Raycaster();
+  private behind = new Set<string>();   // spots with a wall or roof between them and the camera (checked when the view settles)
+  private behindTimer = 0;
   private down: { x: number; y: number; t: number } | null = null;
   private offs = new Map<string, THREE.Material>();
   private disposed = false;
@@ -501,7 +503,7 @@ export class HouseView {
       const front = indoor ? new THREE.Vector3(CENTRE.x - centre.x, 0, CENTRE.z - centre.z) : new THREE.Vector3(centre.x - CENTRE.x, 0, centre.z - CENTRE.z);
       if (front.lengthSq() < 0.01) front.set(-1, 0, 1);
       front.normalize();
-      const box = new THREE.Box3().setFromCenterAndSize(centre, new THREE.Vector3(0.6, 0.6, 0.6));
+      const box = new THREE.Box3().setFromCenterAndSize(centre, new THREE.Vector3(1.4, 1, 1.4));
       this.spots.set(p.id, { id: p.id, box, centre, mark: centre.clone(), level: p.level, indoor, front, mats: [] });
       this.pinIds.add(p.id);
     }
@@ -517,6 +519,7 @@ export class HouseView {
     for (const s of this.spots.values()) {
       let on = s.indoor ? s.level === st.level && st.walls !== 'up' : st.garden !== 'off';
       if (on && s.obj && !this.isShown(s.obj)) on = false;
+      if (on && this.behind.has(s.id) && s.id !== this.focus?.id) on = false;   // the open one always shows
       _a.copy(s.mark).project(this.camera);
       if (_a.z > 1) on = false;
       const o = out.get(s.id);
@@ -524,6 +527,38 @@ export class HouseView {
       if (o) { o.x = x; o.y = y; o.on = on; } else out.set(s.id, { x, y, on });
     }
     return out;
+  }
+
+  // Which dots sit behind something solid (a wall, the roof, the house seen from the street). One ray per dot
+  // that could show, run once the view has stopped moving, so turning the house costs nothing extra.
+  private checkBehind() {
+    this.behindTimer = 0;
+    if (this.disposed) return;
+    const st = this.state, cam = this.camera.position, ray = this.raycaster, before = this.behind.size;
+    let changed = false;
+    const next = new Set<string>();
+    for (const s of this.spots.values()) {
+      const on = s.indoor ? s.level === st.level && st.walls !== 'up' : st.garden !== 'off';
+      if (!on || (s.obj && !this.isShown(s.obj))) continue;
+      const dist = cam.distanceTo(s.mark);
+      ray.set(cam, _b.subVectors(s.mark, cam).normalize());
+      ray.far = Math.max(0, dist - 0.3);   // the surface a dot sits on doesn't count
+      for (const h of ray.intersectObject(this.house, true)) {
+        const o = h.object as THREE.Mesh;
+        if (!o.isMesh || o.userData.ghost || o.userData.ink || !this.isShown(o)) continue;
+        const m = o.material as THREE.Material;
+        if (m.transparent && m.opacity < 0.5) continue;
+        let own = false;
+        for (let k: THREE.Object3D | null = o; k && k !== this.house; k = k.parent) if (this.meshOwner.get(k) === s.id) { own = true; break; }
+        if (!own) next.add(s.id);
+        break;
+      }
+    }
+    ray.far = Infinity;
+    if (next.size !== before) changed = true;
+    else for (const id of next) if (!this.behind.has(id)) { changed = true; break; }
+    this.behind = next;
+    if (changed) this.onFrame?.();
   }
 
   // ---------- Sims-style controls ----------
@@ -817,6 +852,7 @@ export class HouseView {
       this.draw();
       this.needsRender = false;
       this.onFrame?.();
+      if (this.onFrame) { clearTimeout(this.behindTimer); this.behindTimer = window.setTimeout(() => this.checkBehind(), 140); }
     }
     if (busy || this.dragging) this.kick();
   };
@@ -927,6 +963,7 @@ export class HouseView {
   private onVisible = () => { if (!document.hidden) { this.shadowDirty = true; this.invalidate(); } };
 
   dispose() {
+    clearTimeout(this.behindTimer);
     this.disposed = true;
     cancelAnimationFrame(this.frame);
     this.ro.disconnect();

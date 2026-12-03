@@ -6,7 +6,8 @@
    COLOUR ink, white "paper", ochre (shutters, sun only), roof, hedge, sky
    TYPE Fraunces (soft serif) for titles only + Nunito for everything you tap; Playwrite DE LA for the signature
    LAYOUT house fills the screen; title bar top-left, wheel bottom-left, signature bottom-right.
-   (The find panel is parked: with it on, phone = search on top, laptop = side panel.) */
+   Find my stuff: search bar top-right (under the title on a phone), dots on the storage spots, the spot's card on the
+   right on a laptop and from the bottom on a phone. */
 :root {
   color-scheme: light;
   --ink: #2e2622; --paper: #ffffff; --ochre: #d8a03a; --roof: #a9533e; --hedge: #4c7738; --sky: #c9d3dc;
@@ -15,8 +16,6 @@
   --display: Fraunces, Georgia, serif; --ui: Nunito, system-ui, sans-serif; --hand: 'Playwrite DE LA', cursive;
   --side: 360px; --gap: 14px;
   --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px);
-  /* kept for the parked find panel */
-  --panel: #fbf6ecf2; --solid: #fff; --ochre-ink: var(--ink);
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body, #root { height: 100%; margin: 0; }
@@ -73,7 +72,6 @@ svg { flex: none; }
 @media (hover: none) { .helpcard .keys { display: none; } }
 @media (hover: hover) { .helpcard .touch { display: none; } }
 .signed { position: absolute; z-index: 2; right: calc(16px + var(--sr)); bottom: calc(12px + var(--sb)); margin: 0; font: 400 15px/1.6 var(--hand); color: var(--ink); pointer-events: none; }
-.credits .signed { position: static; font-size: 13px; }
 
 /* ---------- quick tour (first visit) ---------- */
 .tour { position: absolute; z-index: 5; left: calc(12px + var(--sl)); bottom: calc(232px + var(--sb)); width: 270px; padding: 14px 16px 16px;
@@ -160,23 +158,19 @@ svg { flex: none; }
 /* ---------- find my stuff: search bar, dots on the spots, the card ----------
    White, "like Apple but with cartoon edges" (Mimi, Dec 3): white surfaces, ink outline + hard ink shadow,
    ink for "on" and for the open spot. Ochre stays for the shutter sun only. */
-.find { --card: #fff; --tint: #f1f2f4; --rule: #e7e3dd; }
+.find { --rule: #e7e3dd; }
 .hint { margin: 6px 8px; color: var(--muted); font-size: 15px; }
 .ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .findbar { position: absolute; z-index: 5; top: calc(var(--gap) + var(--st)); right: calc(var(--gap) + var(--sr)); display: flex; align-items: center; gap: 10px; }
-.findbar .pill, .card .pill { background: var(--card); }
-.findbar .pill:hover, .card .pill:hover { background: var(--tint); }
-.findbar .pill[aria-pressed=true] { background: var(--ink); color: #fff; }
-.findbar .pill[aria-pressed=true]::after { background: #fff; }
-.search { position: relative; width: 320px; height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 14px; background: var(--card); border: var(--stroke) solid var(--ink); border-radius: 23px; box-shadow: var(--shadow); }
+.search { position: relative; width: 320px; height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 14px; background: var(--paper); border: var(--stroke) solid var(--ink); border-radius: 23px; box-shadow: var(--shadow); }
 .search:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .search svg { width: 20px; height: 20px; fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
 .search input { flex: 1; border: 0; outline: 0; background: transparent; padding: 10px 2px; font: 700 16px var(--ui); }
 .search input::placeholder { color: #857c76; font-weight: 600; }
 .clear { border: 0; background: none; width: 38px; height: 38px; border-radius: 50%; font-size: 23px; line-height: 1; color: var(--muted); }
-.clear:hover { background: var(--tint); }
+.clear:hover { background: var(--paper-2); }
 
-.results { position: absolute; top: calc(100% + 12px); right: 0; width: 380px; max-height: min(60vh, 460px); overflow: auto; overscroll-behavior: contain; background: var(--card);
+.results { position: absolute; top: calc(100% + 12px); right: 0; width: 380px; max-height: min(60vh, 460px); overflow: auto; overscroll-behavior: contain; background: var(--paper);
   border: var(--stroke) solid var(--ink); border-radius: 20px; box-shadow: 0 4px 0 var(--ink); padding: 8px; display: flex; flex-direction: column; gap: 2px; animation: pop .16s ease-out; transform-origin: top right; }
 .results .lead { margin: 6px 10px; font: 800 14px var(--ui); color: var(--muted); }
 .results .hint { margin: 8px 10px; font-size: 14px; font-weight: 600; }
@@ -184,12 +178,12 @@ svg { flex: none; }
 .row span { font-weight: 800; grid-column: 1; }
 .row small { color: var(--muted); font-size: 13.5px; font-weight: 600; grid-column: 1; }
 .row kbd { grid-column: 2; grid-row: 1 / span 2; font: 800 12px var(--ui); border: 1.5px solid var(--line); border-radius: 6px; padding: 2px 6px; color: var(--muted); }
-.row:hover, .row:focus-visible { background: var(--tint); }
-.row.main { background: var(--tint); box-shadow: inset 0 0 0 2px var(--ink); }
+.row:hover, .row:focus-visible { background: var(--paper-2); }
+.row.main { background: var(--paper-2); box-shadow: inset 0 0 0 2px var(--ink); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 8px 6px; }
-.chip { border: 2px solid var(--ink); background: var(--card); border-radius: 18px; padding: 0 14px; min-height: 40px; font: 800 14.5px var(--ui); box-shadow: 0 2px 0 var(--ink); }
+.chip { border: 2px solid var(--ink); background: var(--paper); border-radius: 18px; padding: 0 14px; min-height: 40px; font: 800 14.5px var(--ui); box-shadow: 0 2px 0 var(--ink); }
 .chip small { color: var(--muted); font-weight: 700; margin-left: 4px; }
-.chip:hover { background: var(--tint); }
+.chip:hover { background: var(--paper-2); }
 .chip:active { transform: translateY(2px); box-shadow: none; }
 .tag { font: 800 11.5px/1 var(--ui); font-style: normal; color: var(--ink); border: 1.5px solid #2e262266; border-radius: 8px; padding: 3px 6px; margin-left: 8px; vertical-align: 2px; white-space: nowrap; }
 @media (hover: none) { .row kbd { display: none; } }
@@ -209,14 +203,14 @@ svg { flex: none; }
 .mk.sel i { background: var(--ink); box-shadow: 0 0 0 2.5px #fff; }
 .mk.hit i { box-shadow: 0 0 0 3px #fff, 0 0 0 5.5px var(--ink); }
 .mk.dim { opacity: .3; }
-.mk .tip { position: absolute; left: 36px; top: 50%; transform: translateY(-50%); background: var(--card); border: 2px solid var(--ink); border-radius: 10px; padding: 5px 9px; font: 800 13px/1.1 var(--ui); white-space: nowrap; box-shadow: 0 2px 0 var(--ink); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.mk .tip { position: absolute; left: 36px; top: 50%; transform: translateY(-50%); background: var(--paper); border: 2px solid var(--ink); border-radius: 10px; padding: 5px 9px; font: 800 13px/1.1 var(--ui); white-space: nowrap; box-shadow: 0 2px 0 var(--ink); opacity: 0; pointer-events: none; transition: opacity .12s; }
 .mk:hover .tip, .mk:focus-visible .tip { opacity: 1; }
 @media (hover: none) { .mk .tip { display: none; } }
 @keyframes halo { to { box-shadow: inset 0 0 0 2px #2e26222e, 0 0 0 12px #2e262200; } from { box-shadow: inset 0 0 0 2px #2e26222e, 0 0 0 0 #2e262238; } }
 
 /* the card: side on a laptop, from the bottom on a phone */
 .card { position: absolute; z-index: 4; top: calc(var(--gap) + var(--st) + 62px); right: calc(var(--gap) + var(--sr)); width: 380px; max-height: calc(100% - 96px - var(--st) - var(--sb));
-  overflow: auto; overscroll-behavior: contain; background: var(--card); border: var(--stroke) solid var(--ink); border-radius: 22px; box-shadow: 0 4px 0 var(--ink);
+  overflow: auto; overscroll-behavior: contain; background: var(--paper); border: var(--stroke) solid var(--ink); border-radius: 22px; box-shadow: 0 4px 0 var(--ink);
   padding: 16px 16px 14px 20px; animation: pop .18s cubic-bezier(.3, 1.4, .6, 1); transform-origin: top right; }
 .card .grab { display: none; }
 .card .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
@@ -224,18 +218,18 @@ svg { flex: none; }
 .card .sub { margin: 3px 0 0; color: var(--muted); font-size: 14px; font-weight: 700; }
 .card .tools { display: flex; margin: -6px -8px 0 0; flex: none; }
 .iconbtn { width: 44px; height: 44px; border: 0; background: none; border-radius: 50%; display: grid; place-items: center; font: 400 28px/1 var(--ui); color: var(--ink); padding: 0; }
-.iconbtn:hover { background: var(--tint); }
+.iconbtn:hover { background: var(--paper-2); }
 .iconbtn .ico { width: 20px; height: 20px; }
 .namefield { flex: 1; }
 .namefield input { width: 100%; font: 650 21px var(--display); border: 2px solid var(--ink); border-radius: 12px; padding: 6px 10px; background: #fff; }
 .things { list-style: none; margin: 4px 0 10px; padding: 0; }
 .things li + li { border-top: 1.5px solid var(--rule); }
 .thing { display: flex; align-items: center; gap: 6px; width: calc(100% + 16px); min-height: 50px; border: 0; background: none; padding: 6px 8px 6px 10px; margin: 0 -8px 0 -10px; text-align: left; border-radius: 12px; font: 700 17px var(--ui); color: var(--ink); }
-.thing:hover { background: var(--tint); }
+.thing:hover { background: var(--paper-2); }
 .thing .name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .thing .tag { margin-left: 0; }
 .thing .chev { color: var(--muted); font-size: 24px; line-height: 1; margin-left: 2px; }
-.things li.hi .thing { background: var(--tint); box-shadow: inset 4px 0 0 var(--ink); }
+.things li.hi .thing { background: var(--paper-2); box-shadow: inset 4px 0 0 var(--ink); }
 .found { font: 800 11.5px/1 var(--ui); background: var(--ink); color: #fff; border-radius: 8px; padding: 4px 7px; }
 .empty { color: var(--muted); margin: 6px 0 12px; font-weight: 600; }
 .editor { display: grid; gap: 10px; padding: 10px 0 12px; }
