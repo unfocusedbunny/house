@@ -11,9 +11,10 @@ const FLOOR_WORDS: Record<string, Level> = { upstairs: 1, up: 1, downstairs: 0, 
 export const words = (s: string) =>
   s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w && !STOP.has(w));
 
-/** Pulls a "#category" out of what you typed: "ski boots #clothes" -> Clothes. */
+/** Pulls a "#category" out of what you typed: "ski boots #clothes" -> Clothes. It starts with a letter,
+ *  so "Box #3" stays a name. */
 export function takeCategory(text: string): { text: string; category: string | null } {
-  const m = text.match(/(?:^|\s)#([\p{L}\p{N}-]{1,40})/u);
+  const m = text.match(/(?:^|\s)#(\p{L}[\p{L}\p{N}-]{0,39})(?=\s|$)/u);
   if (!m) return { text, category: null };
   const c = m[1].replace(/-/g, ' ');
   return { text: text.replace(m[0], ' ').replace(/\s+/g, ' ').trim(), category: c.charAt(0).toUpperCase() + c.slice(1) };

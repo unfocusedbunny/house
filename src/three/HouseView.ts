@@ -132,6 +132,8 @@ export class HouseView {
   private raycaster = new THREE.Raycaster();
   private behind = new Set<string>();   // spots with a wall or roof between them and the camera (checked when the view settles)
   private behindTimer = 0;
+  private behindKey = '';   // floor + walls + garden the behind-check was made for; until it's redone, dots wait
+  private size = { w: 1, h: 1 };   // kept from resize, so drawing the dots never asks the page for its layout
   private down: { x: number; y: number; t: number } | null = null;
   private offs = new Map<string, THREE.Material>();
   private disposed = false;
@@ -515,11 +517,11 @@ export class HouseView {
   // Where each spot's dot goes on screen. A dot shows when you can see that floor with its walls open
   // (indoors), or the garden is on (outside), and it's in front of the camera.
   screenSpots(out = new Map<string, ScreenSpot>()) {
-    const w = this.el.clientWidth, h = this.el.clientHeight, st = this.state;
+    const { w, h } = this.size, st = this.state, fresh = this.behindKey === this.viewKey();
     for (const s of this.spots.values()) {
       let on = s.indoor ? s.level === st.level && st.walls !== 'up' : st.garden !== 'off';
       if (on && s.obj && !this.isShown(s.obj)) on = false;
-      if (on && this.behind.has(s.id) && s.id !== this.focus?.id) on = false;   // the open one always shows
+      if (on && s.id !== this.focus?.id && (!fresh || this.behind.has(s.id))) on = false;   // the open one always shows
       _a.copy(s.mark).project(this.camera);
       if (_a.z > 1) on = false;
       const o = out.get(s.id);
@@ -555,11 +557,15 @@ export class HouseView {
       }
     }
     ray.far = Infinity;
+    const key = this.viewKey();
+    if (key !== this.behindKey) { this.behindKey = key; changed = true; }
     if (next.size !== before) changed = true;
     else for (const id of next) if (!this.behind.has(id)) { changed = true; break; }
     this.behind = next;
     if (changed) this.onFrame?.();
   }
+
+  private viewKey() { const st = this.state; return `${st.level}${st.walls}${st.garden}`; }
 
   // ---------- Sims-style controls ----------
   setLevel(l: number) {
@@ -950,6 +956,7 @@ export class HouseView {
   private resize() {
     const w = this.el.clientWidth, h = this.el.clientHeight;
     if (!w || !h) return;
+    this.size = { w, h };
     this.renderer.setSize(w, h, false);
     this.renderer.getDrawingBufferSize(shellUniforms.res.value);
     this.screen?.setSize(shellUniforms.res.value.x, shellUniforms.res.value.y);

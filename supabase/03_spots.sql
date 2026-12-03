@@ -9,7 +9,10 @@ create table if not exists public.spots (
   x real, y real, z real,
   level smallint check (level between 0 and 2),
   updated_at timestamptz not null default now(),
-  updated_by uuid default auth.uid()
+  updated_by uuid default auth.uid(),
+  -- a pin has x, y, z and a floor; a new name has none of them. Sane numbers only (no NaN or infinity).
+  check ((x is null) = (y is null) and (x is null) = (z is null) and (x is null) = (level is null)),
+  check (x is null or (abs(x) < 1000 and abs(y) < 1000 and abs(z) < 1000))
 );
 alter table public.spots enable row level security;
 revoke all on table public.spots from anon;

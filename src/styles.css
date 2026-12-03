@@ -168,7 +168,7 @@ svg { flex: none; }
 .search svg { width: 20px; height: 20px; fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
 .search input { flex: 1; border: 0; outline: 0; background: transparent; padding: 10px 2px; font: 700 16px var(--ui); }
 .search input::placeholder { color: #857c76; font-weight: 600; }
-.clear { border: 0; background: none; width: 38px; height: 38px; border-radius: 50%; font-size: 23px; line-height: 1; color: var(--muted); }
+.clear { border: 0; background: none; width: 44px; height: 44px; flex: none; border-radius: 50%; font-size: 23px; line-height: 1; color: var(--muted); }
 .clear:hover { background: var(--paper-2); }
 
 .results { position: absolute; top: calc(100% + 12px); right: 0; width: 380px; max-height: min(60vh, 460px); overflow: auto; overscroll-behavior: contain; background: var(--paper);
@@ -182,7 +182,7 @@ svg { flex: none; }
 .row:hover, .row:focus-visible { background: var(--paper-2); }
 .row.main { background: var(--paper-2); box-shadow: inset 0 0 0 2px var(--ink); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 8px 6px; }
-.chip { border: 2px solid var(--ink); background: var(--paper); border-radius: 18px; padding: 0 14px; min-height: 40px; font: 800 14.5px var(--ui); box-shadow: 0 2px 0 var(--ink); }
+.chip { border: 2px solid var(--ink); background: var(--paper); border-radius: 22px; padding: 0 14px; min-height: 44px; font: 800 14.5px var(--ui); box-shadow: 0 2px 0 var(--ink); }
 .chip small { color: var(--muted); font-weight: 700; margin-left: 4px; }
 .chip:hover { background: var(--paper-2); }
 .chip:active { transform: translateY(2px); box-shadow: none; }
@@ -191,6 +191,7 @@ svg { flex: none; }
 
 .banner { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 22px; background: var(--ink); color: #fff; font: 800 15px var(--ui); }
 .placing .stage canvas { cursor: crosshair; }
+.placing .mk { pointer-events: none; }   /* a tap while placing drops the pin, even on a dot */
 
 /* dots: a white dot with an ink outline in a soft halo, like Mimi's cell model. 44px to tap, 14px to see. */
 .markers { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }

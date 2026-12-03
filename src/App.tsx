@@ -88,7 +88,11 @@ export default function App() {
       real.current?.store.stop();
       const st = new m.SupaStore();
       real.current = { store: st, userId: session.user.id };
-      await st.start();
+      try { await st.start(); } catch (e) {
+        if (real.current?.store === st) real.current = null;   // so the next try starts fresh
+        st.stop();
+        throw e;
+      }
       if (real.current?.store !== st) return;   // replaced while loading
       setEmail(session.user.email ?? 'you'); setStore(st); closeAll(); setLoginOpen(false);
       if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
@@ -120,8 +124,7 @@ export default function App() {
     v.onSpots = info => setMeta(m => ({ ...m, ...Object.fromEntries(info.map(i => [i.id, i])) }));
     v.onPlace = at => {
       if (!at) { say('Tap a floor or a piece of furniture'); return; }
-      v.placing = false;
-      setPlacing({ at });
+      setPlacing({ at });   // placing stays on: another tap moves the pin before you save it
     };
     v.load(MODEL, setProgress)
       .then(() => {
@@ -186,10 +189,10 @@ export default function App() {
   };
   const close = () => { setSpotId(null); setItemId(null); viewRef.current?.focusSpot(null); };
 
-  const add = async (raw: string, sid: string) => {
-    const { text, category } = takeCategory(raw);
-    const name = capital(text);
-    if (!name) return;
+  const add = async (raw: string, sid: string, tag: string | null = null) => {
+    const { text, category: c } = takeCategory(raw);
+    const category = tag ?? c, name = capital(text);
+    if (!name) { say('Type what to add first, like: winter boots → shoe rack'); return; }
     try {
       const it = await store.add(name, sid, category);
       say(`Added “${name}” to ${spotOf.get(sid)?.label ?? 'it'}`);
@@ -198,7 +201,8 @@ export default function App() {
   };
 
   // what the box means right now: adding ("thing → place") or searching
-  const adding = splitAdd(query);
+  const tagged = takeCategory(query);   // "#clothes" can go anywhere in the line
+  const adding = splitAdd(tagged.text);
   const ranked = adding ? rankSpots(adding.place, spots, id => meta[id]?.level) : [];
   const sure = adding ? confidentSpot(ranked) : null;
   const isAdd = !!adding;
@@ -210,9 +214,18 @@ export default function App() {
   }, [isAdd, query, items, spots]);
 
   const onEnter = () => {
-    if (adding && sure) add(adding.item, sure.id);
+    if (adding && sure) add(adding.item, sure.id, tagged.category);
     else if (!adding && foundItems[0]) go(foundItems[0].spotId, foundItems[0].id);
     else if (!adding && foundSpots[0]) go(foundSpots[0].id);
+  };
+
+  // the results stay open while focus is in the box or in the list under it (Tab reaches the chips)
+  const blurT = useRef(0);
+  const leaveSearch = (e: React.FocusEvent) => {
+    const to = e.relatedTarget as HTMLElement | null;
+    if (to && (to === inputRef.current || to.closest('.results'))) return;
+    clearTimeout(blurT.current);
+    blurT.current = window.setTimeout(() => setSearching(false), 150);
   };
 
   // ---------- drop a pin ----------
@@ -223,6 +236,7 @@ export default function App() {
     v.placing = true;
     setPlacing({ at: null });
   };
+  const pendingGo = useRef<string | null>(null);
   const cancelPin = () => { if (viewRef.current) viewRef.current.placing = false; setPlacing(null); };
   const savePin = async (name: string, first: string) => {
     const at = placing?.at;
@@ -230,10 +244,11 @@ export default function App() {
     const id = newPinId();
     try {
       await store.saveSpot({ id, name, pos: at.pos, level: at.level });
+      if (viewRef.current) viewRef.current.placing = false;
       setPlacing(null);
-      if (first.trim()) { const { text, category } = takeCategory(first); await store.add(capital(text), id, category); }
+      if (first.trim()) { const { text, category } = takeCategory(first); if (text) await store.add(capital(text), id, category); }
       say(`Pinned “${name}”`);
-      go(id);
+      pendingGo.current = id;   // opens once the new pin is in the house (next render)
     } catch (e) { say(String((e as Error).message || e)); }
   };
 
@@ -282,6 +297,16 @@ export default function App() {
   const spot = spotId ? spotOf.get(spotId) : undefined;
   useEffect(() => { if (ready) { const t = setTimeout(() => setCurtain(false), 400); return () => clearTimeout(t); } }, [ready]);
   useEffect(() => { if (spotId && !spotOf.has(spotId)) close(); });   // its pin was removed (here or on the other phone)
+  useEffect(() => { const id = pendingGo.current; if (id && spotOf.has(id)) { pendingGo.current = null; go(id); } });
+  // a pin tapped where the "New pin" card will cover it: slide the view so you can still see it
+  const placedAt = placing?.at;
+  useEffect(() => {
+    const v = viewRef.current;
+    if (!v || !placedAt) return;
+    const p = v.screenSpots().get(NEW_PIN), ins = cardInsets();
+    const covered = !!p && (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom);
+    if (covered) { v.insets = ins; v.focusSpot(NEW_PIN, true); }
+  }, [placedAt]);
 
   const custom = spot ? customs.find(c => c.id === spot.id) : undefined;
   const rename = (name: string) => {
@@ -298,8 +323,11 @@ export default function App() {
     safely(store.removeSpot(keep.id).then(() => say(`Removed the pin “${keep.name}”`, () => { safely(store.saveSpot(keep)); setToast(null); })));
   };
 
-  const markers = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine }));
-  if (placing?.at) markers.push({ id: NEW_PIN, label: 'New pin', mine: true });
+  const markers = useMemo(() => {
+    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine }));
+    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true });
+    return list;
+  }, [spots, placedAt]);
   const sel = placing?.at ? NEW_PIN : spotId;
   const typing = !!query.trim();
 
@@ -368,7 +396,7 @@ export default function App() {
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
             <input
               ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
-              onFocus={() => setSearching(true)} onBlur={() => setTimeout(() => setSearching(false), 150)}
+              onFocus={() => { clearTimeout(blurT.current); setSearching(true); }} onBlur={leaveSearch}
               onKeyDown={e => { if (e.key === 'Escape') { if (query) setQuery(''); else inputRef.current?.blur(); } }}
               placeholder="Find, or add: boots → shoe rack" aria-label="Find something, or add it with thing → place"
               autoComplete="off" enterKeyHint="go" spellCheck={false}
@@ -376,7 +404,7 @@ export default function App() {
             {query && <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>}
           </form>
           {(typing || (searching && !spot)) && (
-            <div className="results" onPointerDown={e => e.preventDefault()}>
+            <div className="results" onPointerDown={e => e.preventDefault()} onBlur={leaveSearch}>
               {!typing ? (
                 <>
                   <p className="lead">Find by category</p>
@@ -398,7 +426,7 @@ export default function App() {
                   {!sure && <p className="hint">No spot called “{adding.place}” yet. Pick one:</p>}
                   <div className="chips">
                     {ranked.filter(r => r.spot !== sure).slice(0, sure ? 4 : 99).map(r => (
-                      <button key={r.spot.id} className="chip" onClick={() => add(adding.item, r.spot.id)}>
+                      <button key={r.spot.id} className="chip" onClick={() => add(adding.item, r.spot.id, tagged.category)}>
                         {r.spot.label} <small>{capital(where(r.spot.id))}</small>
                       </button>
                     ))}
@@ -657,8 +685,10 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
         if (show) b.style.transform = `translate3d(${q!.x.toFixed(1)}px, ${q!.y.toFixed(1)}px, 0)`;
       }
     };
-    v.onFrame = draw;
     draw();
+    // nothing to show (dots off, nothing open or found): no work per frame, and no wall check either
+    if (!p.dots && !p.sel && !p.hits?.size) return;
+    v.onFrame = draw;
     return () => { if (v.onFrame === draw) v.onFrame = undefined; };
   }, [v, p.list, p.sel, p.hits, p.dots]);
   return (
@@ -692,14 +722,16 @@ function SpotCard(p: {
   const [name, setName] = useState(p.spot.label);
   const [open, setOpen] = useState<string | null>(null);   // the thing you're editing
   const sub = p.spot.mine ? `Your pin, ${p.where}` : place(p.spot.room, p.where);
-  const saveName = () => { setNaming(false); const n = name.trim(); if (n !== p.spot.label) p.onRename(n); };
+  const named = useRef(false);   // Enter or Escape already ended this rename (the input's blur comes after)
+  const startNaming = () => { named.current = false; setName(p.spot.label); setNaming(true); };
+  const saveName = () => { if (named.current) return; named.current = true; setNaming(false); const n = name.trim(); if (n !== p.spot.label) p.onRename(n); };
   return (
     <section className="card" aria-label={p.spot.label}>
       <div className="grab" aria-hidden="true" />
       <div className="head">
         {naming ? (
           <form className="namefield" onSubmit={e => { e.preventDefault(); saveName(); }}>
-            <input autoFocus value={name} onChange={e => setName(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Escape') { setName(p.spot.label); setNaming(false); } }}
+            <input autoFocus value={name} onChange={e => setName(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Escape') { named.current = true; setNaming(false); } }}
               aria-label="New name" maxLength={80} placeholder={p.spot.mine ? 'Name this pin' : 'Leave empty for the old name'} />
           </form>
         ) : (
@@ -709,7 +741,7 @@ function SpotCard(p: {
           </div>
         )}
         <div className="tools">
-          {!naming && <button className="iconbtn" aria-label={`Rename ${p.spot.label}`} title="Rename" onClick={() => { setName(p.spot.label); setNaming(true); }}><PenIcon /></button>}
+          {!naming && <button className="iconbtn" aria-label={`Rename ${p.spot.label}`} title="Rename" onClick={startNaming}><PenIcon /></button>}
           <button className="iconbtn" aria-label="Close" onClick={p.onClose}>×</button>
         </div>
       </div>
