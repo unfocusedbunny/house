@@ -100,7 +100,7 @@ function inkNormals(g: THREE.BufferGeometry): Float32Array | null {
 }
 
 export class HouseView {
-  readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false, look: 'ink' };
+  readonly state: ViewState = { level: 2, walls: 'cut', garden: 'all', sun: 2, move: false, ready: false, look: 'ink' };   // opens with the near roof cut away so the dots show from the start (Mimi, Dec 3)
   onState?: (s: ViewState) => void;
   onSpotClick?: (id: string | null, x: number, y: number) => void;   // x, y: where you tapped, in page pixels
   onSpots?: (info: SpotInfo[]) => void;   // spots found again after a later model part arrived
