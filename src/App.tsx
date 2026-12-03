@@ -568,7 +568,11 @@ export default function App() {
           onShowDot={() => setHidden(spot.id, false)}
           onAdd={name => add(name, spot.id)}
           onEdit={(id, patch) => safely(store.edit(id, patch))}
-          onThing={(id, el) => { const r = el.getBoundingClientRect(); setPie({ kind: 'thing', id, x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height / 2 }); }}
+          onThing={(id, el) => {
+            // the menu pops out beside the card (laptop) or above it (phone), so it doesn't sit on the list
+            const r = el.getBoundingClientRect(), c = el.closest('.card')!.getBoundingClientRect();
+            setPie(wide() ? { kind: 'thing', id, x: c.left - 230, y: r.top + r.height / 2 } : { kind: 'thing', id, x: window.innerWidth / 2, y: c.top - 160 });
+          }}
         />
       ) : null}
 

@@ -37,9 +37,10 @@ export function Pie(p: { x: number; y: number; title: string; items: PieItem[]; 
 
   // the ring: an upright oval, narrow enough that the side pills have room on a phone
   const W = window.innerWidth, H = window.innerHeight, small = W < 560;
-  const rx = small ? 30 : 58, ry = small ? 96 : 104;
-  const cx = clamp(p.x, small ? 150 : 250, W - (small ? 150 : 250));
-  const cy = clamp(p.y, ry + 120, H - ry - 70);
+  const rx = small ? 44 : 58, ry = small ? 96 : 104;
+  const cx = small ? W / 2 : clamp(p.x, 250, W - 250);   // a phone is only just wide enough: the ring sits in the middle
+  // the name above the ring stays clear of the search bar (phone: it sits under the title)
+  const cy = clamp(p.y, ry + 84 + (small ? 124 : 72), H - ry - 70);
   const n = list.length;
 
   return (

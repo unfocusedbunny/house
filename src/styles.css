@@ -314,7 +314,7 @@ svg { flex: none; }
 
 /* ---------- the round menu (Sims 2-style): pills in a ring with an ink knob each, the shutter sun in the middle ---------- */
 .pie { position: fixed; inset: 0; z-index: 8; }
-.pie-scrim { position: absolute; inset: 0; background: #2e262214; }
+.pie-scrim { position: absolute; inset: 0; background: #ffffff4d; }   /* a soft white veil: the ring reads, the house calms down */
 .pie-hub { position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px; padding: 0; border-radius: 50%; display: grid; place-items: center;
   background: var(--paper); border: var(--stroke) solid var(--ink); box-shadow: var(--shadow); animation: pop .18s cubic-bezier(.3, 1.4, .6, 1); }
 .pie-hub svg { transition: transform .3s cubic-bezier(.3, 1.4, .6, 1); }
@@ -331,6 +331,7 @@ svg { flex: none; }
 .pie-btn:hover, .pie-btn:focus-visible { background: var(--paper-2); }
 .pie-btn:active { box-shadow: 0 0 0 var(--ink); }
 .pie-btn.danger { color: #9b2c1f; }
+@media (max-width: 559px) { .pie-btn { font-size: 14.5px; padding: 0 13px; } }
 .pie-at.r .pie-btn { left: 0; transform: translateY(-50%); padding-left: 18px; }
 .pie-at.l .pie-btn { right: 0; transform: translateY(-50%); padding-right: 18px; }
 .pie-at.t .pie-btn { top: auto; bottom: -6px; transform: translateX(-50%); }
