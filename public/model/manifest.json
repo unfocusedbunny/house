@@ -2,13 +2,13 @@
   "parts": [
     {
       "name": "house",
-      "file": "house-cf9fb413.glb",
-      "bytes": 683776
+      "file": "house-e8db16d1.glb",
+      "bytes": 700144
     },
     {
       "name": "garden",
-      "file": "garden-20f7b1cc.glb",
-      "bytes": 597304
+      "file": "garden-1dc1c0e3.glb",
+      "bytes": 597356
     }
   ]
 }
