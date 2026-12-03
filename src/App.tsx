@@ -357,7 +357,7 @@ export default function App() {
       </header>
       {help && (
         <section className="helpcard" id="helpcard" aria-label="Help">
-          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house and furniture. Next: search and markers, then doors and drawers that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
+          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture and finding my stuff. Next: doors and drawers that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
           <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
           <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
           <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
