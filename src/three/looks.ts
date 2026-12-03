@@ -22,6 +22,9 @@ export type Look = {
 };
 
 export const FILTERS: Filter[] = ['ink', 'pencil', 'pastel', 'blueprint'];
+// the looks the app's Look button flips between (Mimi, Dec 3: lines drawn over the picture, Ink everyday)
+export type AppLook = 'ink' | 'blueprint';
+// the outline twins that were live before (kept for the lab)
 export const LIVE_LOOK: Look = { mode: 'shell', filter: 'ink', width: 1.3, soft: 0, tint: 0, inner: 0.5, ink: '#3e3b38', tidy: false };
 // starting values when you pick a filter (like a game's filter presets); sliders tweak from there
 export const PRESETS: Record<Filter, Omit<Look, 'mode' | 'filter' | 'tidy'>> = {
@@ -30,6 +33,8 @@ export const PRESETS: Record<Filter, Omit<Look, 'mode' | 'filter' | 'tidy'>> = {
   pastel: { width: 1.8, soft: 0.65, tint: 0.85, inner: 0.35, ink: '#6d6a8a' },
   blueprint: { width: 1.3, soft: 0.1, tint: 0, inner: 0.85, ink: '#f2f6ff' },
 };
+
+export const appLook = (f: AppLook): Look => ({ mode: 'screen', filter: f, tidy: false, ...PRESETS[f] });
 
 // ---------- shell lines ----------
 // uniforms shared by every shell material (one per depth-offset group), so one slider moves them all

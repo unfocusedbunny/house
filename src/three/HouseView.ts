@@ -5,12 +5,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { LIVE_LOOK, ScreenLines, makeShellMat, materialColour, shellUniforms, type Look } from './looks';
+import { ScreenLines, appLook, makeShellMat, materialColour, shellUniforms, type AppLook, type Look } from './looks';
 
 export type Walls = 'up' | 'cut' | 'down';
 export type GardenMode = 'all' | 'ground' | 'off';
 export type Level = 0 | 1 | 2;
-export type ViewState = { level: Level; walls: Walls; garden: GardenMode; sun: number; move: boolean; ready: boolean };
+export type ViewState = { level: Level; walls: Walls; garden: GardenMode; sun: number; move: boolean; ready: boolean; look: AppLook };
 export type SpotInfo = { id: string; level: Level; indoor: boolean; found: boolean };
 
 export const LEVELS = ['Ground', 'Upstairs', 'Attic'] as const;
@@ -94,7 +94,7 @@ function inkNormals(g: THREE.BufferGeometry): Float32Array | null {
 }
 
 export class HouseView {
-  readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false };
+  readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false, look: 'ink' };
   onState?: (s: ViewState) => void;
   onSpotClick?: (id: string | null) => void;
   onSpots?: (info: SpotInfo[]) => void;   // spots found again after a later model part arrived
@@ -132,7 +132,7 @@ export class HouseView {
   private spotList: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number } }[] = [];
   private slow = 0;
   private inkMat = makeShellMat();
-  private look: Look = { ...LIVE_LOOK };
+  private look: Look = appLook('ink');
   private screen: ScreenLines | null = null;
   private frameTimes: number[] = [];
   private lastFrame = 0;
@@ -530,6 +530,7 @@ export class HouseView {
   releaseAll() { this.held.clear(); }
   setWalls(w: Walls) { this.state.walls = w; this.apply(); this.emit(); }
   stepWalls(d: number) { const o: Walls[] = ['up', 'cut', 'down']; const i = o.indexOf(this.state.walls) + d; if (i >= 0 && i < 3) this.setWalls(o[i]); }
+  cycleLook() { this.setLook(appLook(this.state.look === 'ink' ? 'blueprint' : 'ink')); }
   cycleGarden() { this.state.garden = ({ all: 'ground', ground: 'off', off: 'all' } as const)[this.state.garden]; this.apply(); this.emit(); }
   setSun(x: number) { this.state.sun = Math.max(0, Math.min(SUNS.length - 1, x)); this.placeSun(); this.invalidate(); this.emit(); }
   // wheel buttons: turn 45 degrees round what you're looking at, or step in / out
@@ -807,6 +808,9 @@ export class HouseView {
   getLook() { return { ...this.look }; }
   setLook(look: Look) {
     this.look = { ...look };
+    if (look.mode === 'screen' && (look.filter === 'ink' || look.filter === 'blueprint') && look.filter !== this.state.look) {
+      this.state.look = look.filter; this.emit();
+    }
     const pr = this.renderer.getPixelRatio();
     shellUniforms.color.value.set(look.ink);
     shellUniforms.width.value = look.width * pr;

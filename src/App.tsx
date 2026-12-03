@@ -325,7 +325,7 @@ export default function App() {
       </section>}
 
       {view && <Wheel view={view} v={v} onUse={tour ? endTour : undefined} />}
-      {LAB && <Lab v={v} ready={ready} />}
+      {LAB && <Lab v={v} ready={ready} appLook={view?.look} />}
 
       {curtain && (
         <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">
@@ -460,6 +460,9 @@ function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse
         <div className="fly more-fly">
           <button className="pill" aria-pressed={view.move} onClick={() => v?.toggleMove()} title="Drag slides the view instead of spinning it (M)">
             Move <small>{view.move ? 'drag slides' : 'drag spins'}</small>
+          </button>
+          <button className="pill" aria-pressed={view.look === 'blueprint'} onClick={() => v?.cycleLook()} title="Flip between the everyday ink look and the blueprint">
+            Look <small>{view.look}</small>
           </button>
           <button className="pill" aria-pressed={view.garden !== 'off'} onClick={() => v?.cycleGarden()}>
             Garden <small>{{ all: 'all', ground: 'ground only', off: 'off' }[view.garden]}</small>

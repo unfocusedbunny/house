@@ -1,12 +1,12 @@
 // Style lab for the outline experiments (Dec 3). Only shows when the link ends in ?lab.
 // Flip between line styles, tune them with sliders, and measure what each one costs per frame.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { HouseView } from './three/HouseView';
 import { LIVE_LOOK, PRESETS, type Filter, type Look } from './three/looks';
 
 type Style = 'off' | 'live' | 'tidy' | Filter;
 const STYLES: { id: Style; name: string }[] = [
-  { id: 'off', name: 'No lines' }, { id: 'live', name: 'Live now' }, { id: 'tidy', name: 'Live, tidied' },
+  { id: 'off', name: 'No lines' }, { id: 'live', name: 'Twin lines' }, { id: 'tidy', name: 'Twins, tidied' },
   { id: 'ink', name: 'Ink' }, { id: 'pencil', name: 'Pencil' }, { id: 'pastel', name: 'Pastel' }, { id: 'blueprint', name: 'Blueprint' },
 ];
 const INKS = ['#3e3b38', '#6b4a2f', '#2f4a6b', '#8a4f6e', '#f2f6ff'];
@@ -19,9 +19,9 @@ function lookFor(s: Style): Look {
 }
 type Result = { name: string; avg: number; p90: number; calls: number };
 
-export default function Lab({ v, ready }: { v: HouseView | null; ready: boolean }) {
+export default function Lab({ v, ready, appLook }: { v: HouseView | null; ready: boolean; appLook?: string }) {
   const [open, setOpen] = useState(true);
-  // opens on Ink: lines from the finished picture, so walls read as one piece (Mimi leans this way, Dec 3)
+  // starts on whatever the house shows (Ink by default since Dec 3)
   const [look, setLookState] = useState<Look>(() => lookFor('ink'));
   const [fps, setFps] = useState(0);
   const [busy, setBusy] = useState('');
@@ -32,8 +32,8 @@ export default function Lab({ v, ready }: { v: HouseView | null; ready: boolean 
   const tweak = (k: keyof Look, val: number | string) => put({ ...look, [k]: val });
   const style = styleOf(look);
 
-  const started = useRef(false);
-  useEffect(() => { if (v && !started.current) { started.current = true; v.setLook(look); } }, [v, look]);
+  // the Look button in the wheel changed it: follow along
+  useEffect(() => { if (v) setLookState(v.getLook()); }, [v, appLook]);
 
   useEffect(() => {
     const t = setInterval(() => setFps(v?.fps() ?? 0), 500);
