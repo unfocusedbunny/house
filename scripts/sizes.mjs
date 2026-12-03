@@ -1,0 +1,12 @@
+import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
+await MeshoptDecoder.ready;
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder});
+const f = process.argv[2];
+const json = await io.readAsJSON(f);
+const bv = json.json.bufferViews; const imgs = json.json.images || [];
+let img = 0; for (const i of imgs) img += bv[i.bufferView].byteLength;
+console.log(f, 'images', Math.round(img/1024)+'KB', 'n', imgs.length, 'total', Math.round(json.resources ? Object.values(json.resources).reduce((a,b)=>a+b.byteLength,0)/1024 : 0)+'KB');
+for (const i of imgs) console.log('  ', i.name, i.mimeType, Math.round(bv[i.bufferView].byteLength/1024)+'KB');
+console.log('ext', json.json.extensionsUsed);

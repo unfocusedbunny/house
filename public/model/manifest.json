@@ -1,0 +1,14 @@
+{
+  "parts": [
+    {
+      "name": "house",
+      "file": "house-a0d799da.glb",
+      "bytes": 965508
+    },
+    {
+      "name": "garden",
+      "file": "garden-57c9920f.glb",
+      "bytes": 777600
+    }
+  ]
+}
