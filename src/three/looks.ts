@@ -137,7 +137,9 @@ const screenFrag = /* glsl */`
     vec3 d = viewPos(uv - vec2(0.0, px.y)), u = viewPos(uv + vec2(0.0, px.y));
     vec3 dx = abs(r.z - P.z) < abs(P.z - l.z) ? r - P : P - l;
     vec3 dy = abs(u.z - P.z) < abs(P.z - d.z) ? u - P : P - d;
-    return normalize(cross(dx, dy));
+    vec3 n = cross(dx, dy);
+    float nl = length(n);
+    return nl > 1e-12 ? n / nl : vec3(0.0, 0.0, 1.0);   // no NaNs (phones draw those as black specks)
   }
   // how much of a line this pixel gets, looking r pixels around it.
   // Each neighbour is checked against the plane of this pixel's surface: far behind it = an outline
@@ -220,8 +222,9 @@ const screenFrag = /* glsl */`
       lineCol = ink;
     }
     col = mix(col, lineCol, clamp(e, 0.0, 1.0));
-    gl_FragColor = vec4(col * a, a);
+    gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
+    gl_FragColor.rgb *= a;   // pre-multiply after the colour encoding, like the canvas does itself
   }`;
 
 export class ScreenLines {
@@ -229,12 +232,12 @@ export class ScreenLines {
   private quad: FullScreenQuad;
   readonly mat: THREE.ShaderMaterial;
 
-  constructor(renderer: THREE.WebGLRenderer) {
-    // half-float keeps colours smooth; phones that can't draw into it get 8-bit sRGB (also fine)
-    const half = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
+  constructor() {
+    // 8-bit sRGB: smooth enough for the eye, half the memory of half-float, and every phone can draw into it.
+    // Phones get 2x smoothing instead of 4x to save memory (the canvas already holds its own copy).
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
     this.rt = new THREE.WebGLRenderTarget(1, 1, {
-      type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: 4,
-      colorSpace: half ? THREE.NoColorSpace : THREE.SRGBColorSpace,
+      type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, samples: coarse ? 2 : 4,
       depthTexture: new THREE.DepthTexture(1, 1),
     });
     this.mat = new THREE.ShaderMaterial({

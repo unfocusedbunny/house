@@ -313,7 +313,7 @@ export class HouseView {
         n: size.x < size.z ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1) });
     });
     this.inkUp();
-    this.flatOffsets(this.look.mode !== 'shell' || this.look.tidy);
+    this.flatOffsets(this.look.mode !== 'shell' || this.look.tidy, true);   // new pieces just arrived
     this.shadowDirty = true;
     this.apply();
   }
@@ -792,7 +792,10 @@ export class HouseView {
   // The wall pieces overlap by a few mm and are told who wins with a depth nudge (fix pass, Dec 2). The
   // slope part of that nudge grows on walls seen side-on and shows up as a line along the floor seam, so
   // the screen lines (and 'tidy' shell lines) keep only the fixed part.
-  private flatOffsets(flat: boolean) {
+  private flat: boolean | null = null;
+  private flatOffsets(flat: boolean, force = false) {
+    if (flat === this.flat && !force) return;
+    this.flat = flat;
     this.house.traverse(o => {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined;
       if (!(o as THREE.Mesh).isMesh || !m || Array.isArray(m) || !m.polygonOffset) return;
@@ -812,7 +815,7 @@ export class HouseView {
     this.inkMat.visible = look.mode === 'shell';
     this.flatOffsets(look.mode !== 'shell' || look.tidy);
     if (look.mode === 'screen' && !this.screen) {
-      this.screen = new ScreenLines(this.renderer);
+      this.screen = new ScreenLines();
       const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
       this.screen.setSize(s.x, s.y);
     }
@@ -837,20 +840,21 @@ export class HouseView {
     let calls = 0, tris = 0;
     this.renderer.shadowMap.needsUpdate = true;
     info.autoReset = false;
-    for (let i = -5; i < frames; i++) {   // 5 warm-up frames
-      await new Promise(r => requestAnimationFrame(r));
-      if (this.disposed) return null;
-      _sph.copy(s); _sph.theta += (Math.max(i, 0) / frames) * Math.PI * 2;
-      this.camera.position.setFromSpherical(_sph).add(t);
-      this.camera.lookAt(t);
-      this.apply(false);
-      info.reset();
-      const t0 = performance.now();
-      this.draw();
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);   // waits for the frame to be done
-      if (i >= 0) { times.push(performance.now() - t0); calls = Math.max(calls, info.render.calls); tris = Math.max(tris, info.render.triangles); }
-    }
-    info.autoReset = true;
+    try {
+      for (let i = -5; i < frames; i++) {   // 5 warm-up frames
+        await new Promise(r => requestAnimationFrame(r));
+        if (this.disposed) return null;
+        _sph.copy(s); _sph.theta += (Math.max(i, 0) / frames) * Math.PI * 2;
+        this.camera.position.setFromSpherical(_sph).add(t);
+        this.camera.lookAt(t);
+        this.apply(false);
+        info.reset();
+        const t0 = performance.now();
+        this.draw();
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);   // waits for the frame to be done
+        if (i >= 0) { times.push(performance.now() - t0); calls = Math.max(calls, info.render.calls); tris = Math.max(tris, info.render.triangles); }
+      }
+    } finally { info.autoReset = true; }
     this.camera.position.copy(keep); this.camera.lookAt(t); this.apply(false);
     times.sort((a, b) => a - b);
     return {
