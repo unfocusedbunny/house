@@ -1,0 +1,286 @@
+// Line styles for the house (outline experiments, Dec 3).
+// Two ways to draw the ink lines:
+//  - 'shell':  every piece gets a back-facing twin pushed out a few pixels and drawn in ink (what's live).
+//              Costs ~30 extra draws, nothing else.
+//  - 'screen': the house is drawn into an off-screen picture first, then one full-screen pass finds the
+//              edges from the depth picture (how far away each pixel is) and draws lines over it.
+//              No extra draws, but one extra full-screen pass. It's also where the filters live.
+import * as THREE from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+export type LineMode = 'off' | 'shell' | 'screen';
+export type Filter = 'ink' | 'pencil' | 'pastel' | 'blueprint';
+export type Look = {
+  mode: LineMode;
+  filter: Filter;
+  width: number;   // line width in CSS pixels
+  soft: number;    // 0 hard and crisp .. 1 soft and faded
+  tint: number;    // 0 one ink colour .. 1 a darker shade of the thing's own colour
+  inner: number;   // screen only: 0 outlines only .. 1 also lines where surfaces fold (wall meets floor)
+  ink: string;     // ink colour
+  tidy: boolean;   // shell only: drop the line along the floor seam (the screen lines never draw it)
+};
+
+export const FILTERS: Filter[] = ['ink', 'pencil', 'pastel', 'blueprint'];
+export const LIVE_LOOK: Look = { mode: 'shell', filter: 'ink', width: 1.3, soft: 0, tint: 0, inner: 0.5, ink: '#3e3b38', tidy: false };
+// starting values when you pick a filter (like a game's filter presets); sliders tweak from there
+export const PRESETS: Record<Filter, Omit<Look, 'mode' | 'filter' | 'tidy'>> = {
+  ink: { width: 1.4, soft: 0.1, tint: 0, inner: 0.5, ink: '#3e3b38' },
+  pencil: { width: 1.3, soft: 0.3, tint: 0.1, inner: 0.75, ink: '#3e3b38' },
+  pastel: { width: 1.8, soft: 0.65, tint: 0.85, inner: 0.35, ink: '#6d6a8a' },
+  blueprint: { width: 1.3, soft: 0.1, tint: 0, inner: 0.85, ink: '#f2f6ff' },
+};
+
+// ---------- shell lines ----------
+// uniforms shared by every shell material (one per depth-offset group), so one slider moves them all
+export const shellUniforms = {
+  color: { value: new THREE.Color(0x3e3b38) },
+  width: { value: 1.3 },
+  res: { value: new THREE.Vector2(1, 1) },
+  tint: { value: 0 },
+  soft: { value: 0 },
+};
+export function makeShellMat() {
+  return new THREE.ShaderMaterial({
+    uniforms: shellUniforms,
+    vertexShader: `
+      attribute vec3 inkNormal;
+      attribute vec3 inkCol;
+      uniform float width;
+      uniform vec2 res;
+      varying vec3 vCol;
+      void main() {
+        vCol = inkCol;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        mv.xyz *= 1.0004;   // a hair further away, so things standing on the floor don't flicker ink onto it
+        vec4 clip = projectionMatrix * mv;
+        vec2 d = (projectionMatrix * vec4(normalMatrix * inkNormal, 0.0)).xy;
+        float l = length(d);
+        if (l > 1e-6) clip.xy += d / l * width / res * 2.0 * clip.w;
+        gl_Position = clip;
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      uniform float tint, soft;
+      varying vec3 vCol;
+      void main() {
+        vec3 own = vCol * 0.42;                       // a darker shade of the thing's own colour
+        vec3 c = mix(color, own, tint);
+        c = mix(c, vCol * 0.85, soft * 0.75);          // soft: the line fades towards the surface it sits on
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.BackSide,
+  });
+}
+
+// average colour of a material (its colour times its picture), in linear light; cached per picture
+const avgCache = new WeakMap<object, THREE.Color>();
+export function materialColour(m: THREE.Material | undefined, out = new THREE.Color()) {
+  const sm = m as THREE.MeshStandardMaterial | undefined;
+  out.set(0xbbbbbb);
+  if (!sm || !sm.color) return out;
+  out.copy(sm.color);
+  const img = sm.map?.image as CanvasImageSource & { width?: number; height?: number } | undefined;
+  if (img && img.width) {
+    let a = avgCache.get(img);
+    if (!a) {
+      a = new THREE.Color(1, 1, 1);
+      try {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 8;
+        const cx = cv.getContext('2d', { willReadFrequently: true })!;
+        cx.drawImage(img, 0, 0, 8, 8);
+        const px = cx.getImageData(0, 0, 8, 8).data;
+        let r = 0, g = 0, b = 0;
+        for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; }
+        const n = (px.length / 4) * 255;
+        a.setRGB(r / n, g / n, b / n, THREE.SRGBColorSpace);
+      } catch { /* picture not readable: keep plain colour */ }
+      avgCache.set(img, a);
+    }
+    out.multiply(a);
+  }
+  return out;
+}
+
+// ---------- screen lines + filters ----------
+const FILTER_ID: Record<Filter, number> = { ink: 0, pencil: 1, pastel: 2, blueprint: 3 };
+
+const screenFrag = /* glsl */`
+  #include <packing>
+  uniform sampler2D tColor;
+  uniform sampler2D tDepth;
+  uniform vec2 px;          // one pixel in uv
+  uniform mat4 projInv, viewInv;
+  uniform float near, far, pxAngle;
+  uniform float width, soft, tint, inner;
+  uniform vec3 ink;
+  uniform int look;
+  varying vec2 vUv;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  }
+  // a point's position seen from the camera (metres); background counts as very far
+  vec3 viewPos(vec2 uv) {
+    uv = (floor(uv / px) + 0.5) * px;   // the middle of the pixel the depth comes from, so flat stays flat
+    float d = texture2D(tDepth, uv).x;
+    vec4 v = projInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    return v.xyz / v.w;
+  }
+  // surface direction at a pixel, from the depth of its neighbours (the closer neighbour on each side,
+  // so a pixel right at an edge doesn't mix two surfaces)
+  vec3 normalAt(vec2 uv, vec3 P) {
+    vec3 l = viewPos(uv - vec2(px.x, 0.0)), r = viewPos(uv + vec2(px.x, 0.0));
+    vec3 d = viewPos(uv - vec2(0.0, px.y)), u = viewPos(uv + vec2(0.0, px.y));
+    vec3 dx = abs(r.z - P.z) < abs(P.z - l.z) ? r - P : P - l;
+    vec3 dy = abs(u.z - P.z) < abs(P.z - d.z) ? u - P : P - d;
+    return normalize(cross(dx, dy));
+  }
+  // how much of a line this pixel gets, looking r pixels around it.
+  // Each neighbour is checked against the plane of this pixel's surface: far behind it = an outline
+  // (this pixel is the near side), a little off it = a fold (wall meets floor, box corner).
+  float edgeAt(vec2 uv, vec3 P, vec3 N, float r, float dist) {
+    float sil = 0.0, fold = 0.0;
+    float gapSil = 0.04 + dist * 0.006;               // metres behind before it counts as an outline
+    float foot = max(r * pxAngle * dist, 1e-4);        // how many metres r pixels cover at that distance
+    float t0 = mix(1.6, 0.25, inner);                  // more inside lines = gentler folds count too
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.78539816;
+      vec2 o = vec2(cos(a), sin(a)) * r * px;
+      vec3 Q = viewPos(uv + o);
+      vec3 dir = normalize(Q);
+      float den = dot(dir, N);
+      float sExp = abs(den) > 0.05 ? dot(P, N) / den : 1e9;   // where the ray would hit this pixel's plane
+      float gap = (sExp > 0.0 ? length(Q) - sExp : 1e9);
+      sil = max(sil, smoothstep(gapSil * 0.6, gapSil * 1.4, gap));
+      float g = abs(gap);
+      if (g < gapSil) fold = max(fold, smoothstep(t0, t0 * 2.2, g / foot));
+    }
+    return max(sil, fold * min(inner * 4.0, 1.0));
+  }
+
+  void main() {
+    vec4 base = texture2D(tColor, vUv);
+    vec2 uv = vUv;
+    vec2 frag = vUv / px;   // pixel position
+    if (look == 1) {        // pencil: lines wobble a little, like a hand drew them
+      uv += (vec2(vnoise(frag * 0.035), vnoise(frag * 0.035 + 17.0)) - 0.5) * px * 2.6;
+    }
+    float d0 = texture2D(tDepth, uv).x;
+    bool sky = d0 >= 1.0;
+    float e = 0.0;
+    vec3 P = viewPos(uv), N = vec3(0.0, 0.0, 1.0);
+    vec3 wp = (viewInv * vec4(P, 1.0)).xyz;   // world position, for the blueprint grid
+    vec2 fw = fwidth(wp.xz);                  // (worked out here: derivatives only behave outside if-blocks)
+    if (!sky) {
+      N = normalAt(uv, P);
+      float dist = length(P);
+      // hard: one ring at the line width; soft: three rings, so the line fades out at its edge
+      if (soft < 0.2) e = edgeAt(uv, P, N, width, dist);
+      else e = (edgeAt(uv, P, N, width * 0.45, dist) + edgeAt(uv, P, N, width, dist) + edgeAt(uv, P, N, width * 1.7, dist) * soft) / (2.0 + soft);
+      e *= 1.0 - soft * 0.35;
+    }
+    float a = base.a;
+    vec3 col = a > 0.0 ? base.rgb / a : vec3(0.0);   // the picture's edges come pre-multiplied: undo, grade, redo
+    vec3 own = col * 0.42;
+    vec3 lineCol = mix(ink, own, tint);
+    float grain = hash(frag) * 0.6 + vnoise(frag * 0.5) * 0.4;   // fine paper texture
+
+    if (look == 1) {               // pencil: greyer colours, paper grain, hatching in the shade
+      float l = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(col, vec3(l), 0.28);
+      col = mix(col, vec3(0.97, 0.96, 0.93), 0.1);
+      float hatch = smoothstep(0.55, 0.9, fract((frag.x + frag.y) * 0.16 + vnoise(frag * 0.05) * 0.6));
+      col *= 1.0 - hatch * smoothstep(0.32, 0.08, l) * 0.35 * a;
+      e *= mix(0.5, 1.0, vnoise(frag * 0.05 + 40.0));    // pressure changes along the stroke
+      e *= 0.75 + 0.25 * grain;                          // the paper's tooth breaks the line up a little
+      col *= 0.96 + 0.05 * grain;
+    } else if (look == 2) {        // pastel: lifted, softer colours
+      float l = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(col, vec3(l), 0.1);
+      col = mix(col, vec3(1.0, 0.96, 0.97), 0.2);
+      lineCol = mix(ink, col * 0.38, tint);
+      e = min(e * 1.35, 1.0);
+    } else if (look == 3) {        // blueprint: flat blue paper, white lines, 1 m grid on floors
+      float l = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 deep = vec3(0.020, 0.075, 0.250), mid = vec3(0.035, 0.135, 0.420);
+      vec3 wn = mat3(viewInv) * N;
+      float shade = sky ? 0.0 : clamp(0.35 + 0.45 * dot(wn, normalize(vec3(0.3, 1.0, 0.5))), 0.0, 1.0);
+      col = mix(deep, mid, shade + l * 0.15);
+      if (!sky && wn.y > 0.8) {
+        vec2 g = abs(fract(wp.xz + 0.5) - 0.5) / max(fw, vec2(1e-4));
+        float gl = 1.0 - min(min(g.x, g.y), 1.0);
+        col = mix(col, ink, gl * 0.22);
+      }
+      col *= 0.95 + 0.08 * grain;
+      a = 1.0;
+      lineCol = ink;
+    }
+    col = mix(col, lineCol, clamp(e, 0.0, 1.0));
+    gl_FragColor = vec4(col * a, a);
+    #include <colorspace_fragment>
+  }`;
+
+export class ScreenLines {
+  private rt: THREE.WebGLRenderTarget;
+  private quad: FullScreenQuad;
+  readonly mat: THREE.ShaderMaterial;
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    // half-float keeps colours smooth; phones that can't draw into it get 8-bit sRGB (also fine)
+    const half = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
+    this.rt = new THREE.WebGLRenderTarget(1, 1, {
+      type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: 4,
+      colorSpace: half ? THREE.NoColorSpace : THREE.SRGBColorSpace,
+      depthTexture: new THREE.DepthTexture(1, 1),
+    });
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: {
+        tColor: { value: this.rt.texture }, tDepth: { value: this.rt.depthTexture },
+        px: { value: new THREE.Vector2(1, 1) }, projInv: { value: new THREE.Matrix4() }, viewInv: { value: new THREE.Matrix4() },
+        near: { value: 0.5 }, far: { value: 400 }, pxAngle: { value: 0.001 },
+        width: { value: 1.4 }, soft: { value: 0 }, tint: { value: 0 }, inner: { value: 0.5 },
+        ink: { value: new THREE.Color(0x3e3b38) }, look: { value: 0 },
+      },
+      vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: screenFrag,
+      depthTest: false, depthWrite: false,
+    });
+    this.quad = new FullScreenQuad(this.mat);
+  }
+
+  setSize(w: number, h: number) {
+    this.rt.setSize(w, h);
+    this.mat.uniforms.px.value.set(1 / w, 1 / h);
+  }
+
+  set(look: Look, pixelRatio: number) {
+    const u = this.mat.uniforms;
+    u.width.value = Math.max(0.5, look.width * pixelRatio);
+    u.soft.value = look.soft; u.tint.value = look.tint; u.inner.value = look.inner;
+    u.ink.value.set(look.ink);
+    u.look.value = FILTER_ID[look.filter];
+  }
+
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    const u = this.mat.uniforms;
+    u.projInv.value.copy(camera.projectionMatrixInverse);
+    u.viewInv.value.copy(camera.matrixWorld);
+    u.near.value = camera.near; u.far.value = camera.far;
+    u.pxAngle.value = THREE.MathUtils.degToRad(camera.fov) / this.rt.height;
+    renderer.setRenderTarget(this.rt);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    this.quad.render(renderer);
+  }
+
+  dispose() {
+    this.rt.depthTexture?.dispose();
+    this.rt.dispose();
+    this.mat.dispose();
+    this.quad.dispose();
+  }
+}

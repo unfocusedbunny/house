@@ -3,10 +3,13 @@ import { HouseView, LEVELS, SUNS, type Level, type ViewState } from './three/Hou
 import { SPOTS, spotById, type SpotDef } from './data/spots';
 import { DemoStore, type Item, type Store } from './data/store';
 import { confidentSpot, rankSpots, searchItems, searchSpots, splitAdd } from './data/parse';
+import Lab from './Lab';
 
 const MODEL = '/model/manifest.json';
 // The find / add panel is parked while Mimi reworks it (Dec 3): flip to true to bring it back.
 const FIND = false;
+// line style lab for the outline experiments: add ?lab to the link
+const LAB = typeof location !== 'undefined' && new URLSearchParams(location.search).has('lab');
 type SpotMeta = { level: Level; indoor: boolean; found: boolean };
 // someone logged in on this device before, or is arriving from a login email
 const SESSION_KEY = 'sb-jjnozkalnmfxsycazcsl-auth-token';
@@ -266,6 +269,7 @@ export default function App() {
       </section>}
 
       {view && <Wheel view={view} v={v} />}
+      {LAB && <Lab v={v} ready={ready} />}
 
       {curtain && (
         <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">

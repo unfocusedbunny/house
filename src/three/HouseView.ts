@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { LIVE_LOOK, ScreenLines, makeShellMat, materialColour, shellUniforms, type Look } from './looks';
 
 export type Walls = 'up' | 'cut' | 'down';
 export type GardenMode = 'all' | 'ground' | 'off';
@@ -56,32 +57,7 @@ const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 
 // Things get a back-facing twin, pushed out a few screen pixels and drawn in ink, so the lines stay the
 // same thickness however far you zoom out. Twins are merged per piece that shows/hides on its own
 // (a wall, a roof side, a floor...), so it's ~50 extra draws, not one per object.
-const INK_PX = 1.3;   // line width in CSS pixels
-function makeInkMat() {
-  return new THREE.ShaderMaterial({
-    uniforms: { color: { value: new THREE.Color(0x3e3b38) }, width: { value: INK_PX }, res: { value: new THREE.Vector2(1, 1) } },
-    vertexShader: `
-      attribute vec3 inkNormal;
-      uniform float width;
-      uniform vec2 res;
-      void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        mv.xyz *= 1.0004;   // a hair further away, so things standing on the floor don't flicker ink onto it
-        vec4 clip = projectionMatrix * mv;
-        vec2 d = (projectionMatrix * vec4(normalMatrix * inkNormal, 0.0)).xy;
-        float l = length(d);
-        if (l > 1e-6) clip.xy += d / l * width / res * 2.0 * clip.w;
-        gl_Position = clip;
-      }`,
-    fragmentShader: `
-      uniform vec3 color;
-      void main() {
-        gl_FragColor = vec4(color, 1.0);
-        #include <colorspace_fragment>
-      }`,
-    side: THREE.BackSide,
-  });
-}
+// The other line styles (screen lines + filters) and the shell material live in looks.ts.
 // one outward direction per corner (the average of the faces that meet there), so lines don't break at corners
 const inkCache = new WeakMap<THREE.BufferGeometry, Float32Array | null>();
 function inkNormals(g: THREE.BufferGeometry): Float32Array | null {
@@ -143,7 +119,10 @@ export class HouseView {
   private multi = false;
   private spotList: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number } }[] = [];
   private slow = 0;
-  private inkMat = makeInkMat();
+  private inkMat = makeShellMat();
+  private look: Look = { ...LIVE_LOOK };
+  private screen: ScreenLines | null = null;
+  private frameTimes: number[] = [];
   private lastFrame = 0;
 
   private el: HTMLElement;
@@ -310,6 +289,7 @@ export class HouseView {
         n: size.x < size.z ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1) });
     });
     this.inkUp();
+    this.flatOffsets(this.look.mode !== 'shell' || this.look.tidy);
     this.shadowDirty = true;
     this.apply();
   }
@@ -362,15 +342,17 @@ export class HouseView {
     const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), m4 = new THREE.Matrix4(), nm = new THREE.Matrix3();
     let nv = 0, ni = 0;
     for (const k of meshes) { const c = k.geometry.getAttribute('position').count; nv += c; ni += k.geometry.index?.count ?? c; }
-    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3);
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
     const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
     let v0 = 0, i0 = 0;
     for (const k of meshes) {
       const g = k.geometry, p = g.getAttribute('position'), n = inkNormals(g)!;
       m4.multiplyMatrices(inv, k.matrixWorld); nm.getNormalMatrix(m4);
+      materialColour(k.material as THREE.Material, _c0);   // for lines that take the thing's own colour
       for (let i = 0; i < p.count; i++) {
         _a.fromBufferAttribute(p, i).applyMatrix4(m4); _a.toArray(pos, (v0 + i) * 3);
         _b.fromArray(n, i * 3).applyMatrix3(nm).normalize(); _b.toArray(nor, (v0 + i) * 3);
+        _c0.toArray(col, (v0 + i) * 3);
       }
       if (g.index) for (let j = 0; j < g.index.count; j++) idx[i0 + j] = g.index.getX(j) + v0;
       else for (let j = 0; j < p.count; j++) idx[i0 + j] = v0 + j;
@@ -379,6 +361,7 @@ export class HouseView {
     const out = new THREE.BufferGeometry();
     out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     out.setAttribute('inkNormal', new THREE.BufferAttribute(nor, 3));
+    out.setAttribute('inkCol', new THREE.BufferAttribute(col, 3));
     out.setIndex(new THREE.BufferAttribute(idx, 1));
     out.computeBoundingSphere();
     return out;
@@ -711,14 +694,93 @@ export class HouseView {
         this.renderer.setPixelRatio(1.5); this.resize(); this.slow = 0;
       }
     }
+    if (busy && this.lastFrame) { this.frameTimes.push(now - this.lastFrame); if (this.frameTimes.length > 60) this.frameTimes.shift(); }
     this.lastFrame = busy ? now : 0;
     if (busy || this.needsRender) {
       if (this.shadowDirty) { this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false; }
-      this.renderer.render(this.scene, this.camera);
+      this.draw();
       this.needsRender = false;
     }
     if (busy || this.dragging) this.kick();
   };
+
+  // ---------- line styles (outline experiments) ----------
+  private draw() {
+    if (this.look.mode === 'screen') this.screen!.render(this.renderer, this.scene, this.camera);
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  // The wall pieces overlap by a few mm and are told who wins with a depth nudge (fix pass, Dec 2). The
+  // slope part of that nudge grows on walls seen side-on and shows up as a line along the floor seam, so
+  // the screen lines (and 'tidy' shell lines) keep only the fixed part.
+  private flatOffsets(flat: boolean) {
+    this.house.traverse(o => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (!(o as THREE.Mesh).isMesh || !m || Array.isArray(m) || !m.polygonOffset) return;
+      if (m.userData.pof === undefined) m.userData.pof = m.polygonOffsetFactor;
+      m.polygonOffsetFactor = flat ? 0 : m.userData.pof;
+    });
+  }
+
+  getLook() { return { ...this.look }; }
+  setLook(look: Look) {
+    this.look = { ...look };
+    const pr = this.renderer.getPixelRatio();
+    shellUniforms.color.value.set(look.ink);
+    shellUniforms.width.value = look.width * pr;
+    shellUniforms.tint.value = look.tint;
+    shellUniforms.soft.value = look.soft;
+    this.inkMat.visible = look.mode === 'shell';
+    this.flatOffsets(look.mode !== 'shell' || look.tidy);
+    if (look.mode === 'screen' && !this.screen) {
+      this.screen = new ScreenLines(this.renderer);
+      const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.screen.setSize(s.x, s.y);
+    }
+    this.screen?.set(look, pr);
+    this.invalidate();
+  }
+
+  // frames per second while something moves (the last second or so of moving)
+  fps() {
+    const t = this.frameTimes;
+    if (t.length < 10) return 0;
+    return 1000 / (t.reduce((a, b) => a + b, 0) / t.length);
+  }
+
+  // Frame cost: spin once round the house, drawing each frame and waiting for the graphics chip to
+  // finish it, so we measure the real work rather than the screen's 60 fps cap.
+  async bench(frames = 90) {
+    const gl = this.renderer.getContext(), px = new Uint8Array(4);
+    const t = this.controls.target, s = new THREE.Spherical().setFromVector3(_a.copy(this.camera.position).sub(t));
+    const keep = this.camera.position.clone();
+    const times: number[] = [], info = this.renderer.info;
+    let calls = 0, tris = 0;
+    this.renderer.shadowMap.needsUpdate = true;
+    info.autoReset = false;
+    for (let i = -5; i < frames; i++) {   // 5 warm-up frames
+      await new Promise(r => requestAnimationFrame(r));
+      if (this.disposed) return null;
+      _sph.copy(s); _sph.theta += (Math.max(i, 0) / frames) * Math.PI * 2;
+      this.camera.position.setFromSpherical(_sph).add(t);
+      this.camera.lookAt(t);
+      this.apply(false);
+      info.reset();
+      const t0 = performance.now();
+      this.draw();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);   // waits for the frame to be done
+      if (i >= 0) { times.push(performance.now() - t0); calls = Math.max(calls, info.render.calls); tris = Math.max(tris, info.render.triangles); }
+    }
+    info.autoReset = true;
+    this.camera.position.copy(keep); this.camera.lookAt(t); this.apply(false);
+    times.sort((a, b) => a - b);
+    return {
+      avg: times.reduce((a, b) => a + b, 0) / times.length,
+      p90: times[Math.floor(times.length * 0.9)],
+      calls, tris,
+      size: this.renderer.getDrawingBufferSize(new THREE.Vector2()).toArray().join(' × '),
+    };
+  }
 
   private keepOnPatch() {   // keep the view on the garden patch, so you can't slide the house off into nowhere
     const t = this.controls.target, c = _a.copy(t).clamp(TMIN, TMAX);
@@ -729,8 +791,9 @@ export class HouseView {
     const w = this.el.clientWidth, h = this.el.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
-    this.renderer.getDrawingBufferSize(this.inkMat.uniforms.res.value);
-    this.inkMat.uniforms.width.value = INK_PX * this.renderer.getPixelRatio();
+    this.renderer.getDrawingBufferSize(shellUniforms.res.value);
+    this.screen?.setSize(shellUniforms.res.value.x, shellUniforms.res.value.y);
+    this.setLook(this.look);
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 0.8 ? 30 : 26;   // tall phone screens need a wider view to fit the house
     this.camera.updateProjectionMatrix();
@@ -746,6 +809,7 @@ export class HouseView {
     document.removeEventListener('visibilitychange', this.onVisible);
     this.controls.dispose();
     this.inkMat.dispose();
+    this.screen?.dispose();
     this.house.traverse(o => { if (o.userData.ink) (o as THREE.Mesh).geometry.dispose(); });
     this.renderer.dispose();
     this.renderer.domElement.remove();
