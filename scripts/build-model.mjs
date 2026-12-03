@@ -44,6 +44,15 @@ for (const [part, keep] of Object.entries(PARTS)) {
     for (const ti of [mat.getBaseColorTextureInfo(), mat.getNormalTextureInfo(), mat.getEmissiveTextureInfo(),
       mat.getOcclusionTextureInfo(), mat.getMetallicRoughnessTextureInfo()])
       if (ti && ti.getTexCoord() < 0) ti.setTexCoord(0);
+  // Doors and drawers turn around their own origin (the hinge). Compression (meshopt's quantize) moves a
+  // childless node's origin to the middle of its shape, so the doors swung around their middle (Mimi, Dec 3).
+  // The shape goes on a child node instead: that one gets moved, the door node keeps its hinge.
+  for (const n of doc.getRoot().listNodes()) {
+    const mesh = n.getMesh(), x = n.getExtras();
+    if (!mesh || (x?.move !== 'swing' && x?.move !== 'slide')) continue;
+    n.addChild(doc.createNode(n.getName() + '_shape').setMesh(mesh));
+    n.setMesh(null);
+  }
   await doc.transform(
     dedup({ keepUniqueNames: true }),
     prune({ keepLeaves: true, keepAttributes: false }),
