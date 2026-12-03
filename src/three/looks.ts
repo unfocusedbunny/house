@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 export type LineMode = 'off' | 'shell' | 'screen';
-export type Filter = 'ink' | 'pencil' | 'pastel' | 'blueprint';
+export type Filter = 'ink' | 'blueprint';
 export type Look = {
   mode: LineMode;
   filter: Filter;
@@ -19,9 +19,10 @@ export type Look = {
   inner: number;   // screen only: 0 outlines only .. 1 also lines where surfaces fold (wall meets floor)
   ink: string;     // ink colour
   tidy: boolean;   // shell only: drop the line along the floor seam (the screen lines never draw it)
+  light?: boolean; // screen only: skip the smoothing (MSAA) of the hidden picture. The default on phones:
+                   // Mimi's iPhone, Dec 3: Ink 14.2 ms/frame, light 11.4 (no lines 10.4), and it looks the same
 };
 
-export const FILTERS: Filter[] = ['ink', 'pencil', 'pastel', 'blueprint'];
 // the looks the app's Look button flips between (Mimi, Dec 3: lines drawn over the picture, Ink everyday)
 export type AppLook = 'ink' | 'blueprint';
 // the outline twins that were live before (kept for the lab)
@@ -29,12 +30,12 @@ export const LIVE_LOOK: Look = { mode: 'shell', filter: 'ink', width: 1.3, soft:
 // starting values when you pick a filter (like a game's filter presets); sliders tweak from there
 export const PRESETS: Record<Filter, Omit<Look, 'mode' | 'filter' | 'tidy'>> = {
   ink: { width: 1.5, soft: 0.1, tint: 0, inner: 0.5, ink: '#3e3b38' },
-  pencil: { width: 1.3, soft: 0.3, tint: 0.1, inner: 0.75, ink: '#3e3b38' },
-  pastel: { width: 1.8, soft: 0.65, tint: 0.85, inner: 0.35, ink: '#6d6a8a' },
   blueprint: { width: 1.3, soft: 0.1, tint: 0, inner: 0.85, ink: '#f2f6ff' },
 };
 
-export const appLook = (f: AppLook): Look => ({ mode: 'screen', filter: f, tidy: false, ...PRESETS[f] });
+// touch screens = phones and tablets
+export const COARSE = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+export const appLook = (f: AppLook): Look => ({ mode: 'screen', filter: f, tidy: false, ...PRESETS[f], light: COARSE });
 
 // ---------- shell lines ----------
 // uniforms shared by every shell material (one per depth-offset group), so one slider moves them all
@@ -109,7 +110,7 @@ export function materialColour(m: THREE.Material | undefined, out = new THREE.Co
 }
 
 // ---------- screen lines + filters ----------
-const FILTER_ID: Record<Filter, number> = { ink: 0, pencil: 1, pastel: 2, blueprint: 3 };
+const FILTER_ID: Record<Filter, number> = { ink: 0, blueprint: 1 };
 
 const screenFrag = /* glsl */`
   #include <packing>
@@ -183,10 +184,6 @@ const screenFrag = /* glsl */`
   void main() {
     vec4 base = texture2D(tColor, vUv);
     vec2 uv = vUv;
-    vec2 frag = vUv / px;   // pixel position
-    if (look == 1) {        // pencil: lines wobble a little, like a hand drew them
-      uv += (vec2(vnoise(frag * 0.035), vnoise(frag * 0.035 + 17.0)) - 0.5) * px * 2.6;
-    }
     float iP = invZ(uv);
     bool sky = iP <= 0.0;
     float best = iP;
@@ -204,24 +201,10 @@ const screenFrag = /* glsl */`
     vec4 nbc = texture2D(tColor, snap(nb));
     vec3 src = outline && nbc.a > 0.0 ? nbc.rgb / nbc.a : col;   // whose colour a tinted line takes
     vec3 lineCol = mix(ink, src * 0.42, tint);
-    float grain = hash(frag) * 0.6 + vnoise(frag * 0.5) * 0.4;   // fine paper texture
 
-    if (look == 1) {               // pencil: greyer colours, paper grain, hatching in the shade
-      float l = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(col, vec3(l), 0.28);
-      col = mix(col, vec3(0.97, 0.96, 0.93), 0.1);
-      float hatch = smoothstep(0.55, 0.9, fract((frag.x + frag.y) * 0.16 + vnoise(frag * 0.05) * 0.6));
-      col *= 1.0 - hatch * smoothstep(0.32, 0.08, l) * 0.35 * a;
-      e *= mix(0.5, 1.0, vnoise(frag * 0.05 + 40.0));    // pressure changes along the stroke
-      e *= 0.75 + 0.25 * grain;                          // the paper's tooth breaks the line up a little
-      col *= 0.96 + 0.05 * grain;
-    } else if (look == 2) {        // pastel: lifted, softer colours
-      float l = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(col, vec3(l), 0.1);
-      col = mix(col, vec3(1.0, 0.96, 0.97), 0.2);
-      lineCol = mix(ink, src * 0.38, tint);
-      e = min(e * 1.35, 1.0);
-    } else if (look == 3) {        // blueprint: flat blue paper, white lines, 1 m grid on floors
+    if (look == 1) {               // blueprint: flat blue paper, white lines, 1 m grid on floors
+      vec2 frag = vUv / px;        // pixel position
+      float grain = hash(frag) * 0.6 + vnoise(frag * 0.5) * 0.4;   // fine paper texture
       vec3 P = viewPos(uv);
       vec3 N = sky ? vec3(0.0, 0.0, 1.0) : normalAt(uv, P);
       vec3 wp = (viewInv * vec4(P, 1.0)).xyz;
@@ -252,14 +235,16 @@ const screenFrag = /* glsl */`
 export class ScreenLines {
   private rt: THREE.WebGLRenderTarget;
   private quad: FullScreenQuad;
+  private samples: number;
   readonly mat: THREE.ShaderMaterial;
 
   constructor() {
     // 8-bit sRGB: smooth enough for the eye, half the memory of half-float, and every phone can draw into it.
     // Phones get 2x smoothing instead of 4x to save memory (the canvas already holds its own copy).
-    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    // 'light' looks switch the smoothing off (see set), which is what phones use.
+    this.samples = COARSE ? 2 : 4;
     this.rt = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, samples: coarse ? 2 : 4,
+      type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, samples: this.samples,
       depthTexture: new THREE.DepthTexture(1, 1),
     });
     this.mat = new THREE.ShaderMaterial({
@@ -288,6 +273,8 @@ export class ScreenLines {
     u.soft.value = look.soft; u.tint.value = look.tint; u.inner.value = look.inner;
     u.ink.value.set(look.ink);
     u.look.value = FILTER_ID[look.filter];
+    const n = look.light ? 0 : this.samples;
+    if (this.rt.samples !== n) { this.rt.samples = n; this.rt.dispose(); }   // rebuilt on the next frame
   }
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {

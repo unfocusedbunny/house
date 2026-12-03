@@ -4,17 +4,22 @@ import { useEffect, useState } from 'react';
 import type { HouseView } from './three/HouseView';
 import { LIVE_LOOK, PRESETS, type Filter, type Look } from './three/looks';
 
-type Style = 'off' | 'live' | 'tidy' | Filter;
+// 'light' = Ink without smoothing the hidden picture (the phone default since Dec 3), kept next to full Ink
+// so Measure shows what the smoothing costs on any device.
+type Style = 'off' | 'live' | 'tidy' | Filter | 'light';
 const STYLES: { id: Style; name: string }[] = [
   { id: 'off', name: 'No lines' }, { id: 'live', name: 'Twin lines' }, { id: 'tidy', name: 'Twins, tidied' },
-  { id: 'ink', name: 'Ink' }, { id: 'pencil', name: 'Pencil' }, { id: 'pastel', name: 'Pastel' }, { id: 'blueprint', name: 'Blueprint' },
+  { id: 'ink', name: 'Ink' }, { id: 'light', name: 'Ink, light' },
+  { id: 'blueprint', name: 'Blueprint' },
 ];
 const INKS = ['#3e3b38', '#6b4a2f', '#2f4a6b', '#8a4f6e', '#f2f6ff'];
-const styleOf = (l: Look): Style => l.mode === 'off' ? 'off' : l.mode === 'shell' ? (l.tidy ? 'tidy' : 'live') : l.filter;
+const styleOf = (l: Look): Style => l.mode === 'off' ? 'off' : l.mode === 'shell' ? (l.tidy ? 'tidy' : 'live')
+  : l.filter === 'ink' && l.light ? 'light' : l.filter;
 function lookFor(s: Style): Look {
   if (s === 'off') return { ...LIVE_LOOK, mode: 'off' };
   if (s === 'live') return { ...LIVE_LOOK };
   if (s === 'tidy') return { ...LIVE_LOOK, tidy: true };
+  if (s === 'light') return { mode: 'screen', filter: 'ink', tidy: false, ...PRESETS.ink, light: true };
   return { mode: 'screen', filter: s, tidy: false, ...PRESETS[s] };
 }
 type Result = { name: string; avg: number; p90: number; calls: number };
