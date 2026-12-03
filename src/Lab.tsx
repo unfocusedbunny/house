@@ -1,6 +1,6 @@
 // Style lab for the outline experiments (Dec 3). Only shows when the link ends in ?lab.
 // Flip between line styles, tune them with sliders, and measure what each one costs per frame.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { HouseView } from './three/HouseView';
 import { LIVE_LOOK, PRESETS, type Filter, type Look } from './three/looks';
 
@@ -21,7 +21,8 @@ type Result = { name: string; avg: number; p90: number; calls: number };
 
 export default function Lab({ v, ready }: { v: HouseView | null; ready: boolean }) {
   const [open, setOpen] = useState(true);
-  const [look, setLookState] = useState<Look>(() => ({ ...LIVE_LOOK }));
+  // opens on Ink: lines from the finished picture, so walls read as one piece (Mimi leans this way, Dec 3)
+  const [look, setLookState] = useState<Look>(() => lookFor('ink'));
   const [fps, setFps] = useState(0);
   const [busy, setBusy] = useState('');
   const [results, setResults] = useState<Result[]>([]);
@@ -30,6 +31,9 @@ export default function Lab({ v, ready }: { v: HouseView | null; ready: boolean 
   const put = (l: Look) => { setLookState(l); v?.setLook(l); };
   const tweak = (k: keyof Look, val: number | string) => put({ ...look, [k]: val });
   const style = styleOf(look);
+
+  const started = useRef(false);
+  useEffect(() => { if (v && !started.current) { started.current = true; v.setLook(look); } }, [v, look]);
 
   useEffect(() => {
     const t = setInterval(() => setFps(v?.fps() ?? 0), 500);
