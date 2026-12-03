@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { HouseView, LEVELS, SUNS, type Level, type ViewState } from './three/HouseView';
 import { SPOTS, spotById, type SpotDef } from './data/spots';
 import { DemoStore, type Item, type Store } from './data/store';
@@ -12,6 +12,9 @@ type SpotMeta = { level: Level; indoor: boolean; found: boolean };
 const SESSION_KEY = 'sb-jjnozkalnmfxsycazcsl-auth-token';
 const hasSession = () => { try { return !!localStorage.getItem(SESSION_KEY) || /access_token|error_description/.test(location.hash); } catch { return false; } };
 const loadSupa = () => import('./data/supa');
+// the quick tour shows once per device (Mimi, Dec 3); the ? card can bring it back
+const TOUR_KEY = 'ow-tour-seen';
+const seenTour = () => { try { return localStorage.getItem(TOUR_KEY) === '1'; } catch { return false; } };
 
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -31,6 +34,9 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const say = (text: string, undo?: () => void) => setToast({ text, undo });
   const [curtain, setCurtain] = useState(true);
+  const [help, setHelp] = useState(false);
+  const [tour, setTour] = useState(() => !seenTour());
+  const endTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* private mode: it just shows again next time */ } };
 
   useEffect(() => store.subscribe(setItems), [store]);
 
@@ -165,32 +171,35 @@ export default function App() {
   const ready = !!view?.ready;
   useEffect(() => { if (ready) { const t = setTimeout(() => setCurtain(false), 400); return () => clearTimeout(t); } }, [ready]);
 
+  const who = (
+    <div className="who">
+      {email ? (
+        <>
+          <span className="badge home" title={`Logged in as ${email}`}>Home</span>
+          <button className="link" onClick={logout}>Log out</button>
+        </>
+      ) : (
+        <>
+          <span className="badge" title="Visitors see made-up items. Changes vanish when you reload.">Demo</span>
+          <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>
+        </>
+      )}
+    </div>
+  );
   const brand = (
     <header className="brand">
       <div>
-        <h1>Where’s my stuff?</h1>
+        <h1>Old Wachthaus</h1>
         <p>A 3D map of our house</p>
       </div>
-      <div className="who">
-        {email ? (
-          <>
-            <span className="badge home" title={`Logged in as ${email}`}>Home</span>
-            <button className="link" onClick={logout}>Log out</button>
-          </>
-        ) : (
-          <>
-            <span className="badge" title="Visitors see made-up items. Changes vanish when you reload.">Demo</span>
-            <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>
-          </>
-        )}
-      </div>
+      {who}
     </header>
   );
   const credits = (
     <footer className="credits">
       <p className="keys">Drag to move, drag with the wheel pressed (or Shift + drag) to turn, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows){FIND ? ', / search' : ''}.</p>
       <p>Built to help find my stuff in my house.</p>
-      <p>Made by Mimi, built with Claude.</p>
+      <p className="signed">Made by Mimi with Claude</p>
     </footer>
   );
 
@@ -199,9 +208,36 @@ export default function App() {
       <div className="stage" ref={stageRef} aria-label="3D view of the house" />
 
       {!FIND && (
-        <section className="mini" aria-label="About">
-          {brand}
-          {credits}
+        <>
+          <header className="mini">
+            <h1>Old Wachthaus</h1>
+            {who}
+            <button className="helpbtn" aria-label="Help" aria-expanded={help} onClick={() => setHelp(h => !h)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 9.2a2.9 2.9 0 1 1 4.1 2.6c-.8.4-1.3 1-1.3 1.9v.6" /><circle cx="12" cy="17.6" r=".6" /></svg>
+            </button>
+          </header>
+          {help && (
+            <section className="helpcard" aria-label="Help">
+              <p>Built to help find my stuff in my house.</p>
+              <p className="keys">Drag to move, drag with the wheel pressed (or Shift + drag) to turn, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows).</p>
+              <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
+              <button className="pill" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
+            </section>
+          )}
+          <p className="signed">Made by Mimi with Claude</p>
+        </>
+      )}
+
+      {tour && !curtain && (
+        <section className="tour" aria-label="Quick tour">
+          <h2>Quick tour</h2>
+          <ul>
+            <li><WallIcon m="cut" />Walls: up, cutaway or down</li>
+            <li><HouseIcon level={0} />Floors: up and down</li>
+            <li><Sun size={22} />The dial turns and zooms</li>
+            <li><MoreIcon />Move, garden and the sun</li>
+          </ul>
+          <button className="pill" onClick={endTour}>Got it</button>
         </section>
       )}
 
@@ -281,7 +317,8 @@ export default function App() {
 
       {curtain && (
         <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">
-          <h2>Where’s my stuff?</h2>
+          <Sun size={64} className="spin" />
+          <h2>Old Wachthaus</h2>
           {loadError ? <p>{loadError}</p> : (
             <>
               <div className="track" aria-hidden="true"><div className="fill" style={{ transform: `scaleX(${progress})` }} /></div>
@@ -303,8 +340,9 @@ export default function App() {
   );
 }
 
-// Sims-style control wheel in the bottom-left corner (Mimi's sketch, Dec 3): walls button with a
-// pop-out of wall modes, floor button with up / down, turn + zoom in the middle, extras behind ⋯.
+// Sims-style control wheel in the bottom-left corner (Mimi's sketch, Dec 3), Storybook look (round 2 kit):
+// a paper quarter with the walls button, the floor stepper, one white dial for turn + zoom with the
+// shutter sun as its hub, and ⋯ for the extras. Pop-outs are paper pills above it.
 // Little isometric room: walls up = closed box, cutaway = back walls tall + front walls low, down = all low.
 // Each face is [path, opacity]; the back faces are trimmed where the low front walls sit, so nothing overlaps.
 const FRONT_LOW: [string, number][] = [['M3 14.5L12 19V16.5L3 12z', .7], ['M12 19L21 14.5V12L12 16.5z', 1]];
@@ -315,8 +353,41 @@ const WALL_ICON: Record<'up' | 'cut' | 'down', [string, number][]> = {
   down: [['M3 12l2.5 1.25L12 10V7.5z', .4], ['M12 10l6.5 3.25L21 12L12 7.5z', .55], FLOOR, ...FRONT_LOW],
 };
 const WallIcon = ({ m }: { m: 'up' | 'cut' | 'down' }) => (
-  <svg viewBox="0 0 24 20" aria-hidden="true">{WALL_ICON[m].map(([d, o]) => <path key={d} d={d} opacity={o} />)}</svg>
+  <svg className="wall-ico" viewBox="0 0 24 20" aria-hidden="true">{WALL_ICON[m].map(([d, o]) => <path key={d} d={d} opacity={o} />)}</svg>
 );
+// which floor you're on: the lit floor is ochre, floors above it hidden (dashed)
+const HouseIcon = ({ level }: { level: number }) => (
+  <svg className="house" viewBox="0 0 40 38" aria-hidden="true">
+    <path d="M3 16L20 3l17 13z" className={level === 2 ? 'on' : 'shown'} />
+    <rect x="7" y="16" width="26" height="10" className={level === 1 ? 'on' : level > 1 ? 'shown' : 'off'} />
+    <rect x="7" y="26" width="26" height="10" className={level === 0 ? 'on' : 'shown'} />
+  </svg>
+);
+const MoreIcon = () => (
+  <svg className="more-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
+);
+// The shutter sun (the one signature of the look): wavy ink rays on ochre, a small sun in the middle.
+// Built once as a path; used as the dial hub, the loading spinner and the sun-slider knob.
+function sunPath(rays: number, swirl = .32, hub = .2) {
+  const R = 50, r0 = R * hub, rm = R * .58, P = (a: number, r: number) => `${(50 + r * Math.cos(a)).toFixed(1)} ${(50 + r * Math.sin(a)).toFixed(1)}`;
+  let d = '';
+  for (let i = 0; i < rays; i += 2) {
+    const a0 = (i / rays) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / rays) * 2 * Math.PI - Math.PI / 2;
+    d += `M${P(a0, r0)}Q${P(a0 + swirl, rm)} ${P(a0, R)}A${R} ${R} 0 0 1 ${P(a1, R)}Q${P(a1 + swirl, rm)} ${P(a1, r0)}A${r0} ${r0} 0 0 0 ${P(a0, r0)}Z`;
+  }
+  return { d, r0 };
+}
+const SUN_BIG = sunPath(16), SUN_SMALL = sunPath(12), SUN_KNOB = sunPath(8, .2, .3);
+const sunSvg = (size: number, { d, r0 } = size > 40 ? SUN_BIG : SUN_SMALL) => {
+  const w = (2.2 * 100) / size;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 106 106"><circle cx="50" cy="50" r="50" fill="#d8a03a"/><path d="${d}" fill="#2e2622"/><circle cx="50" cy="50" r="${r0 + 1}" fill="#d8a03a" stroke="#2e2622" stroke-width="${w}"/><circle cx="50" cy="50" r="50" fill="none" stroke="#2e2622" stroke-width="${w * 1.2}"/></svg>`;
+};
+function Sun({ size, className = '' }: { size: number; className?: string }) {
+  const html = useMemo(() => sunSvg(size), [size]);
+  return <span className={`sun-mark ${className}`} style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+const SUN_KNOB_URL = `url("data:image/svg+xml,${encodeURIComponent(sunSvg(26, SUN_KNOB))}")`;
+
 const WALL_NAME = { up: 'up', cut: 'cutaway', down: 'down' } as const;
 const sunTime = (x: number) => {
   const i = Math.min(Math.floor(x), SUNS.length - 2), h = Math.round(SUNS[i].hr + (SUNS[i + 1].hr - SUNS[i].hr) * (x - i));
@@ -328,16 +399,20 @@ function Wheel({ view, v }: { view: ViewState; v: HouseView | null }) {
   useEffect(() => {   // a pop-out closes when you tap anywhere else
     if (!open) return;
     const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.fly, .walls, .wmore')) setOpen(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(null); };
     document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
   }, [open]);
   const what = view.level === 2 ? 'Roof' : 'Walls';
   const flip = (w: 'walls' | 'more') => setOpen(o => (o === w ? null : w));
   return (
     <nav className="wheel" aria-label="View">
-      <button className="wbtn walls" aria-expanded={open === 'walls'} aria-label={`${what}: ${WALL_NAME[view.walls]}`} title={`${what} (Home / End)`} onClick={() => flip('walls')}>
+      <div className="quarter" aria-hidden="true" />
+      <button className="kr walls" aria-expanded={open === 'walls'} aria-label={`${what}: ${WALL_NAME[view.walls]}`} title={`${what} (Home / End)`} onClick={() => flip('walls')}>
         <WallIcon m={view.walls} />
       </button>
+      <span className="cap walls-cap" aria-hidden="true">{what}</span>
       {open === 'walls' && (
         <div className="fly walls-fly" role="group" aria-label={what}>
           {(['up', 'cut', 'down'] as const).map(m => (
@@ -352,25 +427,23 @@ function Wheel({ view, v }: { view: ViewState; v: HouseView | null }) {
         <button aria-label="Floor up" disabled={view.level === 2} onClick={() => v?.setLevel(view.level + 1)}>
           <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 10l7-7 7 7" /></svg>
         </button>
-        <svg className="house" viewBox="0 0 40 38" aria-hidden="true">
-          <path d="M3 16L20 3l17 13z" className={view.level === 2 ? 'on' : 'shown'} />
-          <rect x="7" y="16" width="26" height="10" className={view.level === 1 ? 'on' : view.level > 1 ? 'shown' : 'off'} />
-          <rect x="7" y="26" width="26" height="10" className={view.level === 0 ? 'on' : 'shown'} />
-        </svg>
+        <HouseIcon level={view.level} />
         <span className="sr" aria-live="polite">{LEVELS[view.level]}</span>
         <button aria-label="Floor down" disabled={view.level === 0} onClick={() => v?.setLevel(view.level - 1)}>
           <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 2l7 7 7-7" /></svg>
         </button>
       </div>
+      <span className="cap floor-cap" aria-hidden="true">{LEVELS[view.level]}</span>
 
-      <div className="pad" role="group" aria-label="Camera">
+      <div className="dial" role="group" aria-label="Camera">
+        <Sun size={30} className="hub" />
         <button className="zin" aria-label="Zoom in" onClick={() => v?.zoom(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
         <button className="zout" aria-label="Zoom out" onClick={() => v?.zoom(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
         <button className="tl" aria-label="Turn left" onClick={() => v?.turn(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5A8 8 0 1 1 4.5 14" /><path d="M3.5 4v5h5" /></svg></button>
         <button className="tr" aria-label="Turn right" onClick={() => v?.turn(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6.5A8 8 0 1 0 19.5 14" /><path d="M20.5 4v5h-5" /></svg></button>
       </div>
 
-      <button className="wbtn wmore" aria-expanded={open === 'more'} aria-label="More view options" onClick={() => flip('more')}>⋯</button>
+      <button className="kr sm wmore" aria-expanded={open === 'more'} aria-label="More view options" onClick={() => flip('more')}><MoreIcon /></button>
       {open === 'more' && (
         <div className="fly more-fly">
           <button className="pill" aria-pressed={view.move} onClick={() => v?.toggleMove()} title="Drag slides the view instead of spinning it (M)">
@@ -379,7 +452,7 @@ function Wheel({ view, v }: { view: ViewState; v: HouseView | null }) {
           <button className="pill" aria-pressed={view.garden !== 'off'} onClick={() => v?.cycleGarden()}>
             Garden <small>{{ all: 'all', ground: 'ground only', off: 'off' }[view.garden]}</small>
           </button>
-          <label className="pill sun">
+          <label className="pill sun" style={{ '--knob': SUN_KNOB_URL } as CSSProperties}>
             Sun
             <input type="range" min={0} max={SUNS.length - 1} step={0.02} value={view.sun} onChange={e => v?.setSun(Number(e.target.value))} aria-valuetext={sunTime(view.sun)} />
             <small>{sunTime(view.sun)}</small>
