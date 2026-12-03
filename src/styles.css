@@ -1,15 +1,16 @@
 /* VOICE everyday, a toy you spin with a finger
-   LOOK "Storybook" kit (Mimi picked it Dec 3; sheet in project files ui-design/round-2): everything you can tap is
-   paper with a 2.5 px ink outline and a 3 px hard shadow, like a sticker on the scene. Pressing sinks it,
-   "on" is ochre + a dot. The one signature is the shutter sun (dial hub, loading, sun-slider knob).
-   COLOUR 6 tokens, all from the house: ink, paper, ochre (shutters), roof, hedge, sky
+   LOOK "Storybook" kit, white version (Mimi Dec 3: "less yellow, more white, like Apple but with cartoon edges"):
+   everything you can tap is white with a 2.5 px ink outline and a 3 px hard shadow, like a sticker on the scene.
+   Pressing sinks it, "on" is ink fill + white (+ a dot on pills). Ochre is kept for the one signature only:
+   the shutter sun (dial hub, loading, sun-slider knob).
+   COLOUR ink, white "paper", ochre (shutters, sun only), roof, hedge, sky
    TYPE Fraunces (soft serif) for titles only + Nunito for everything you tap; Playwrite DE LA for the signature
    LAYOUT house fills the screen; title bar top-left, wheel bottom-left, signature bottom-right.
    (The find panel is parked: with it on, phone = search on top, laptop = side panel.) */
 :root {
   color-scheme: light;
-  --ink: #2e2622; --paper: #fbf6ec; --ochre: #d8a03a; --roof: #a9533e; --hedge: #4c7738; --sky: #c9d3dc;
-  --paper-2: #f1e8d6; --ochre-soft: #f6e6c4; --muted: #5d5550; --line: #d6d0c8; --focus: #2f5d9e;
+  --ink: #2e2622; --paper: #ffffff; --ochre: #d8a03a; --roof: #a9533e; --hedge: #4c7738; --sky: #c9d3dc;
+  --paper-2: #f1f2f4; --ochre-soft: #f6e6c4; --muted: #5d5550; --line: #d6d0c8; --focus: #2f5d9e;
   --stroke: 2.5px; --lift: 3px; --shadow: 0 var(--lift) 0 var(--ink);
   --display: Fraunces, Georgia, serif; --ui: Nunito, system-ui, sans-serif; --hand: 'Playwrite DE LA', cursive;
   --side: 360px; --gap: 14px;
@@ -38,18 +39,18 @@ svg { flex: none; }
 .who { display: flex; align-items: center; gap: 8px; flex: none; }
 .pill { font: 800 15px/1 var(--ui); min-height: 44px; padding: 0 16px 0 14px; border-radius: 22px; border: var(--stroke) solid var(--ink); background: var(--paper); color: var(--ink);
   display: inline-flex; align-items: center; gap: 10px; box-shadow: var(--shadow); white-space: nowrap; transition: transform 90ms, box-shadow 90ms; }
-.pill:hover { background: #fff; }
+.pill:hover { background: var(--paper-2); }
 .pill:active { transform: translateY(var(--lift)); box-shadow: 0 0 0 var(--ink); }
-.pill[aria-pressed=true] { background: var(--ochre); }
-.pill[aria-pressed=true]::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }   /* "on" isn't colour alone */
+.pill[aria-pressed=true] { background: var(--ink); color: #fff; }
+.pill[aria-pressed=true]::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #fff; }   /* "on" isn't colour alone */
 .pill small { font: 700 13px var(--ui); color: var(--muted); }
-.pill[aria-pressed=true] small { color: var(--ink); }
+.pill[aria-pressed=true] small { color: #ffffffcc; }
 .pill .wall-ico { width: 26px; height: 22px; }
 .pill:disabled { opacity: .45; cursor: default; box-shadow: none; transform: translateY(var(--lift)); }
 .wall-ico { fill: currentColor; }
 .house { width: 32px; height: 30px; }
 .house * { stroke: var(--ink); stroke-width: 2.2; stroke-linejoin: round; }
-.house .on { fill: var(--ochre); }
+.house .on { fill: var(--ink); }
 .house .shown { fill: #fff; }
 .house .off { fill: none; stroke-dasharray: 3 2.5; }
 .more-ico { width: 22px; height: 22px; fill: currentColor; }
@@ -61,7 +62,7 @@ svg { flex: none; }
 .mini { position: absolute; z-index: 4; top: calc(var(--gap) + var(--st)); left: calc(var(--gap) + 6px + var(--sl)); display: flex; align-items: center; gap: 18px; }
 .mini h1 { font: 650 21px/1.1 var(--display); font-variation-settings: 'SOFT' 100, 'WONK' 1; letter-spacing: -.01em; margin: 0; white-space: nowrap; }
 .helpbtn { width: 44px; height: 44px; border: 0; background: none; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
-.helpbtn:hover, .helpbtn[aria-expanded=true] { background: var(--ochre-soft); }
+.helpbtn:hover, .helpbtn[aria-expanded=true] { background: var(--paper-2); }
 .helpbtn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 .helpbtn circle { fill: currentColor; }
 .helpcard { position: absolute; z-index: 4; top: calc(var(--gap) + var(--st) + 66px); left: calc(var(--gap) + var(--sl)); width: min(360px, calc(100% - 2 * var(--gap)));
@@ -90,9 +91,9 @@ svg { flex: none; }
 .wheel > * { position: absolute; pointer-events: auto; }
 .kr { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; padding: 0; background: var(--paper); border: var(--stroke) solid var(--ink);
   box-shadow: var(--shadow); color: var(--ink); transition: transform 90ms, box-shadow 90ms; }
-.kr:hover { background: #fff; }
+.kr:hover { background: var(--paper-2); }
 .kr:active { transform: translateY(var(--lift)); box-shadow: 0 0 0 var(--ink); }
-.kr[aria-expanded=true] { background: var(--ochre); }
+.kr[aria-expanded=true] { background: var(--ink); color: #fff; }
 .kr.sm { width: 44px; height: 44px; }
 /* walls: a pill with its own word, so no label floats on the scene */
 .kr.walls { left: 16px; bottom: 166px; width: auto; height: 48px; border-radius: 24px; padding: 0 14px 0 10px; display: flex; align-items: center; gap: 8px; font: 800 15px/1 var(--ui); }
@@ -135,7 +136,7 @@ svg { flex: none; }
 .spin { animation: spin 6s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 .track { width: min(280px, 70vw); height: 18px; border: var(--stroke) solid var(--ink); border-radius: 10px; background: #fff; overflow: hidden; box-shadow: var(--shadow); }
-.fill { height: 100%; background: var(--ochre); transform-origin: left; transition: transform .25s ease-out; }
+.fill { height: 100%; background: var(--ink); transform-origin: left; transition: transform .25s ease-out; }
 
 /* ---------- login dialog, toast ---------- */
 .scrim { position: absolute; inset: 0; z-index: 20; background: #2e262255; display: grid; place-items: center; padding: 16px; }
@@ -149,8 +150,8 @@ svg { flex: none; }
 .err { color: #9b2c1f; margin: 0; font-weight: 800; font-size: 15px; }
 .x { border: 0; background: none; width: 44px; height: 44px; border-radius: 22px; font-size: 28px; line-height: 1; color: var(--ink); flex: none; }
 .x.small { width: 44px; height: 44px; font-size: 22px; margin-left: 4px; }
-.x:hover { background: var(--ochre-soft); }
-.undo { margin-left: 12px; background: none; border: 0; color: var(--ochre); font-weight: 800; text-decoration: underline; text-underline-offset: 3px; padding: 6px 2px; }
+.x:hover { background: var(--paper-2); }
+.undo { margin-left: 12px; background: none; border: 0; color: #fff; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; padding: 6px 2px; }
 .toast { position: absolute; z-index: 9; left: 50%; bottom: calc(24px + var(--sb)); transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 11px 16px; border-radius: 16px;
   font-weight: 800; font-size: 15px; max-width: calc(100% - 32px); text-align: center; box-shadow: 0 3px 0 #00000040; animation: rise .2s ease-out; }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 6px); } }

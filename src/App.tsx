@@ -366,7 +366,7 @@ const WALL_ICON: Record<'up' | 'cut' | 'down', [string, number][]> = {
 const WallIcon = ({ m }: { m: 'up' | 'cut' | 'down' }) => (
   <svg className="wall-ico" viewBox="0 0 24 20" aria-hidden="true">{WALL_ICON[m].map(([d, o]) => <path key={d} d={d} opacity={o} />)}</svg>
 );
-// which floor you're on: the lit floor is ochre, floors above it hidden (dashed)
+// which floor you're on: the lit floor is ink, floors above it hidden (dashed)
 const HouseIcon = ({ level }: { level: number }) => (
   <svg className="house" viewBox="0 0 40 38" aria-hidden="true">
     <path d="M3 16L20 3l17 13z" className={level === 2 ? 'on' : 'shown'} />
