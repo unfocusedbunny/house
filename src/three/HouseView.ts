@@ -33,6 +33,18 @@ const TMIN = new THREE.Vector3(-9, 0, -22), TMAX = new THREE.Vector3(29, 9, 4.5)
 const FOOT = { x0: 0, x1: 10.92, z0: -6.68, z1: 0 };   // house outline in three's x/z
 const SIDES: Record<string, [number, number]> = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const OCHRE = new THREE.Color(0xd8a03a);
+// Floor change lifts the view to that floor, but only when you're close enough for it to matter (Mimi, Dec 3).
+// Heights are a bit above each floor, so the room sits in the middle of the screen.
+const FLOOR_Y = [0.9, 3.7, 6.6];
+const LIFT_NEAR = 30;   // metres from the camera to what you look at; the start view is ~46+
+// Cutaway dead zone: a wall you look at almost edge-on keeps whatever it was doing, so it doesn't flip
+// up and down as you spin past it. 0.12 is roughly 7 degrees either side.
+const DEAD = 0.12, DEAD_M = 0.35;
+// keyboard slide (arrows / WASD), in Sims 2 style: speed grows with how far out you are; Shift is faster
+const SLIDE_KEYS: Record<string, [number, number]> = {
+  ArrowUp: [0, 1], KeyW: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1],
+  ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0],
+};
 // legacy-light look of the first viewer (three r147), kept so the house looks the same
 const LIGHT_K = Math.PI;
 
@@ -124,6 +136,10 @@ export class HouseView {
   private screen: ScreenLines | null = null;
   private frameTimes: number[] = [];
   private lastFrame = 0;
+  private cutMemo = new Map<THREE.Object3D | string, boolean>();   // last cutaway call per wall, for the dead zone
+  private held = new Set<string>();   // slide keys being held down
+  private fast = false;
+  private lift: { t0: number; dur: number; dy: number; done: number } | null = null;
 
   private el: HTMLElement;
 
@@ -145,12 +161,20 @@ export class HouseView {
     c.minDistance = 10;
     c.maxDistance = 170;
     c.screenSpacePanning = false;   // sliding moves along the ground, like a map
+    this.state.move = !coarse;
+    this.dragMode();
     c.addEventListener('change', () => {
       if (this.state.walls === 'cut') this.apply(false); else this.fadeTrees();
       this.invalidate();
     });
     c.addEventListener('start', () => { this.dragging = true; this.flight = null; this.kick(); });
     c.addEventListener('end', () => { this.dragging = false; });
+    // pinch zooms towards your fingers on a phone (like a map); mouse wheel keeps zooming to the middle.
+    // Listening on the parent in the capture phase runs this before the controls see the event.
+    el.addEventListener('pointerdown', e => { c.zoomToCursor = e.pointerType === 'touch'; }, { capture: true });
+    el.addEventListener('wheel', () => { c.zoomToCursor = false; }, { capture: true, passive: true });
+    // pressing the wheel shouldn't start the browser's own auto-scroll (Windows)
+    el.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
 
     this.scene.add(this.hemi);
     this.sun.castShadow = true;
@@ -481,7 +505,29 @@ export class HouseView {
   }
 
   // ---------- Sims-style controls ----------
-  setLevel(l: number) { this.state.level = Math.max(0, Math.min(2, l)) as Level; this.apply(); this.emit(); }
+  setLevel(l: number) {
+    const to = Math.max(0, Math.min(2, l)) as Level;
+    if (to !== this.state.level) this.liftTo(to);
+    this.state.level = to; this.apply(); this.emit();
+  }
+  // glide the view up / down to the floor's height, only when zoomed in (far out, the whole house fits anyway)
+  private liftTo(l: Level) {
+    const t = this.controls.target;
+    if (this.camera.position.distanceTo(t) > LIFT_NEAR) return;
+    const dy = FLOOR_Y[l] - t.y;
+    if (Math.abs(dy) < 0.2) return;
+    this.lift = { t0: performance.now(), dur: 450, dy, done: 0 };
+    this.kick();
+  }
+  // keyboard slide: App passes key presses here (e.code, so WASD works on any keyboard layout)
+  hold(code: string, down: boolean, fast = false) {
+    if (!(code in SLIDE_KEYS)) return false;
+    if (down) this.held.add(code); else this.held.delete(code);
+    this.fast = fast;
+    if (down) { this.flight = null; this.kick(); }
+    return true;
+  }
+  releaseAll() { this.held.clear(); }
   setWalls(w: Walls) { this.state.walls = w; this.apply(); this.emit(); }
   stepWalls(d: number) { const o: Walls[] = ['up', 'cut', 'down']; const i = o.indexOf(this.state.walls) + d; if (i >= 0 && i < 3) this.setWalls(o[i]); }
   cycleGarden() { this.state.garden = ({ all: 'ground', ground: 'off', off: 'all' } as const)[this.state.garden]; this.apply(); this.emit(); }
@@ -500,11 +546,14 @@ export class HouseView {
     this.flight = { t0: performance.now(), dur: 420, p0: this.camera.position.clone(), p1: this.camera.position.clone(), t0v: t.clone(), t1v: t.clone(), orb: { s0, s1 } };
     this.kick();
   }
-  toggleMove() {
-    this.state.move = !this.state.move;
-    this.controls.mouseButtons.LEFT = this.state.move ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
-    this.controls.touches.ONE = this.state.move ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
-    this.emit();
+  toggleMove() { this.state.move = !this.state.move; this.dragMode(); this.emit(); }
+  // What a drag does. Desktop starts Sims-style (Mimi, Dec 3): left drag moves, wheel-press drag turns
+  // (right drag and Shift + drag turn too, for trackpads with no wheel). Phones start with one finger
+  // spinning and two fingers pinching / sliding. The Move pill (M) swaps what a plain drag does.
+  private dragMode() {
+    const M = THREE.MOUSE, mv = this.state.move;
+    this.controls.mouseButtons = mv ? { LEFT: M.PAN, MIDDLE: M.ROTATE, RIGHT: M.ROTATE } : { LEFT: M.ROTATE, MIDDLE: M.ROTATE, RIGHT: M.PAN };
+    this.controls.touches.ONE = mv ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
   }
 
   private homeView() {
@@ -590,13 +639,13 @@ export class HouseView {
     this.vis(this.get('Level_Attic'), attic);
     this.vis(this.get('Roof'), attic && st.walls !== 'down');
     const cam = this.camera.position, tg = this.controls.target;
-    const camDir = _b.subVectors(cam, tg);
+    const camDir = _b.subVectors(cam, tg).setY(0).normalize();   // which way you look, flat on the ground
     // half roof: hide the slopes facing you, keep the back ones (attic stays readable)
-    for (const r of ROOFS) this.vis(this.get(r.name), !(attic && st.walls === 'cut' && r.nx * camDir.x + r.nz * camDir.z > 0));
+    for (const r of ROOFS) this.vis(this.get(r.name), !(attic && st.walls === 'cut' && this.cutSide(r.name, r.nx * camDir.x + r.nz * camDir.z)));
     for (const w of WALLS) {
       let down = false;
       if (w.fl === top && st.walls === 'down') down = true;
-      if (w.fl === top && st.walls === 'cut') down = w.nx * camDir.x + w.nz * camDir.z > 0;
+      if (w.fl === top && st.walls === 'cut') down = this.cutSide(w.full, w.nx * camDir.x + w.nz * camDir.z);
       this.vis(this.get(w.full), !down);
       this.vis(this.get(w.stub), down);
     }
@@ -605,7 +654,11 @@ export class HouseView {
       let down = w.fl === top && st.walls === 'down';
       if (w.fl === top && st.walls === 'cut') {
         const a = (cam.x - w.c.x) * w.n.x + (cam.z - w.c.z) * w.n.z, b = (tg.x - w.c.x) * w.n.x + (tg.z - w.c.z) * w.n.z;
-        down = a * b < 0;
+        // a: how far round you are from looking along the wall (as a sine); b: how far what you look at is from it, in metres
+        const sa = a / (Math.hypot(cam.x - w.c.x, cam.z - w.c.z) || 1);
+        const was = this.cutMemo.get(w.full) ?? false;
+        down = Math.abs(sa) < DEAD || Math.abs(b) < DEAD_M ? was : a * b < 0;
+        this.cutMemo.set(w.full, down);
       }
       this.vis(w.full, !down);
       this.vis(w.stub, down);
@@ -613,6 +666,14 @@ export class HouseView {
     // the wall a found thing hangs on stays up, so the thing stays visible
     if (this.focus?.wall) { this.vis(this.focus.wall.full, true); this.vis(this.focus.wall.stub, false); }
     this.invalidate();
+  }
+
+  // outside walls and roof slopes: drop when they face you, but near edge-on keep what they were doing
+  private cutSide(key: THREE.Object3D | string, facing: number) {
+    const was = this.cutMemo.get(key) ?? false;
+    const now = facing > DEAD ? true : facing < -DEAD ? false : was;
+    this.cutMemo.set(key, now);
+    return now;
   }
 
   // ---------- picking ----------
@@ -678,6 +739,24 @@ export class HouseView {
       }
       if (k >= 1) this.flight = null;
       this.apply(false);
+      busy = true;
+    }
+    const sec = this.lastFrame ? Math.min(0.05, (now - this.lastFrame) / 1000) : 1 / 60;
+    if (this.held.size) {   // keyboard slide along the ground, relative to where you're facing
+      let fx = 0, rx = 0;
+      for (const k of this.held) { fx += SLIDE_KEYS[k][1]; rx += SLIDE_KEYS[k][0]; }
+      const t = this.controls.target, cam = this.camera.position;
+      const fwd = _a.subVectors(t, cam).setY(0).normalize();
+      const step = cam.distanceTo(t) * (this.fast ? 1.2 : 0.55) * sec;
+      // right = forward turned a quarter clockwise seen from above
+      const mx = (fwd.x * fx - fwd.z * rx) * step, mz = (fwd.z * fx + fwd.x * rx) * step;
+      t.x += mx; t.z += mz; cam.x += mx; cam.z += mz;
+      busy = true;
+    }
+    if (this.lift) {   // floor change: glide camera and target up / down together
+      const L = this.lift, k = Math.min(1, (now - L.t0) / L.dur), want = L.dy * ease(k), d = want - L.done;
+      this.controls.target.y += d; this.camera.position.y += d; L.done = want;
+      if (k >= 1) this.lift = null;
       busy = true;
     }
     if (this.controls.update()) busy = true;
