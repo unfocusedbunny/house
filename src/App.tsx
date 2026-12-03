@@ -188,7 +188,7 @@ export default function App() {
   );
   const credits = (
     <footer className="credits">
-      <p className="keys">Drag to move, drag with the wheel pressed (or Shift + drag) to turn, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows){FIND ? ', / search' : ''}.</p>
+      <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides{FIND ? ', / search' : ''}.</p>
       <p>Built to help find my stuff in my house.</p>
       <p>Made by Mimi, built with Claude.</p>
     </footer>
