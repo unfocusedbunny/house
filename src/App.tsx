@@ -120,7 +120,8 @@ export default function App() {
       else return;
       e.preventDefault();
     };
-    const onUp = (e: KeyboardEvent) => { viewRef.current?.hold(e.code, false, e.shiftKey); };
+    // (a Mac drops the key-up of anything held with Cmd, so letting go of Cmd stops all sliding)
+    const onUp = (e: KeyboardEvent) => { if (e.key === 'Meta') viewRef.current?.releaseAll(); else viewRef.current?.hold(e.code, false, e.shiftKey); };
     const drop = () => viewRef.current?.releaseAll();   // switching tabs mid-press: don't keep sliding
     document.addEventListener('keydown', onKey);
     document.addEventListener('keyup', onUp);
