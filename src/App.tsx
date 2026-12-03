@@ -65,6 +65,8 @@ export default function App() {
   const endTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* private mode: it just shows again next time */ } };
 
   useEffect(() => store.subscribe(setItems), [store]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;   // the latest list, for menu actions picked a while after the menu opened
   useEffect(() => store.subscribeSpots(setCustoms), [store]);
 
   // ---------- login: the real list replaces the demo while someone is logged in ----------
@@ -196,6 +198,7 @@ export default function App() {
     v.focusSpot(id, covered);
   };
   openSpot.current = (id, x, y) => {
+    if (placing) return;   // dropping a pin: taps place it
     if (!id) { close(); return; }
     setQuery(''); inputRef.current?.blur();
     setPie({ kind: 'spot', id, x, y });
@@ -259,7 +262,7 @@ export default function App() {
       await store.saveSpot({ id, name, pos: at.pos, level: at.level });
       if (viewRef.current) viewRef.current.placing = false;
       setPlacing(null);
-      if (carry) await store.move(carry, id);
+      if (carry && itemsRef.current.some(i => i.id === carry)) await store.move(carry, id);
       else if (first.trim()) { const { text, category } = takeCategory(first); if (text) await store.add(capital(text), id, category); }
       say(`Pinned “${name}”`);
       pendingGo.current = id;   // opens once the new pin is in the house (next render)
@@ -279,7 +282,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const v = viewRef.current;
-      if (!v || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea')) return;
+      if (!v || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea, .pie')) return;
       if (e.key === 'Escape') { if (escRef.current()) e.preventDefault(); return; }
       if (v.hold(e.code, true, e.shiftKey)) { e.preventDefault(); return; }
       if (e.repeat && !['PageUp', 'PageDown'].includes(e.key)) { if ('<>,.+=-_'.includes(e.key)) e.preventDefault(); return; }
@@ -353,7 +356,7 @@ export default function App() {
   const removePin = async (pid: string, to: string | null) => {
     const keep = customs.find(c => c.id === pid);
     if (!keep) return;
-    const things = items.filter(i => i.spotId === pid);
+    const things = itemsRef.current.filter(i => i.spotId === pid);
     if (spotId === pid) close();
     try {
       await Promise.all(things.map(t => (to ? store.move(t.id, to) : store.remove(t.id))));
@@ -370,7 +373,8 @@ export default function App() {
     const base = SPOTS.find(s => s.id === sid), c = customs.find(x => x.id === sid);
     if (!base) return;
     const name = c?.name ?? base.label;
-    const save = (h: boolean) => (!h && c?.name === base.label && !c.pos ? store.removeSpot(sid) : store.saveSpot({ id: sid, name, pos: c?.pos ?? null, level: c?.level ?? null, hidden: h }));
+    const plain = !c || (c.name === base.label && !c.pos);   // the row would only be there to hide the dot
+    const save = (h: boolean) => (!h && plain ? store.removeSpot(sid) : store.saveSpot({ id: sid, name, pos: c?.pos ?? null, level: c?.level ?? null, hidden: h }));
     safely(save(hide).then(() => say(hide ? `Hid the dot on ${name}. Tap the furniture to show it again` : `The dot on ${name} is back`, () => { safely(save(!hide)); setToast(null); })));
   };
   const hiddenIds = useMemo(() => new Set(customs.filter(c => c.hidden).map(c => c.id)), [customs]);

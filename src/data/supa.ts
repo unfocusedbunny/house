@@ -166,6 +166,7 @@ export class SupaStore implements Store {
   }
 
   async saveSpot(sp: CustomSpot) {
+    if (sp.hidden && !this.hideCol) await this.refreshSpots().catch(() => {});   // maybe 04 was run since the app opened
     if (sp.hidden && !this.hideCol) throw new Error(SETUP_HIDE);
     const prev = this.spots.find(x => x.id === sp.id);
     this.spots = [...this.spots.filter(x => x.id !== sp.id), sp]; this.emitSpots();

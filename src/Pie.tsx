@@ -24,9 +24,21 @@ export function Pie(p: { x: number; y: number; title: string; items: PieItem[]; 
     else { p.onClose(); it.run?.(); }
   };
   // keyboard: the first choice gets focus, arrows go round, Esc goes back
+  // closing hands focus back to the dot or row that opened it (unless a choice put it somewhere new, like an editor)
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null;
+    return () => { if (from?.isConnected && (document.activeElement === document.body || !document.activeElement)) from.focus(); };
+  }, []);   // (before the next one, which moves focus into the menu)
   useEffect(() => { box.current?.querySelector<HTMLButtonElement>('.pie-btn')?.focus(); }, [stack.length]);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); return; }
+    if (e.key === 'Tab') {   // Tab goes round the menu (choices and the sun), never into the page behind it
+      const all = [...(box.current?.querySelectorAll<HTMLButtonElement>('.pie-btn, .pie-hub') ?? [])];
+      const i = all.indexOf(document.activeElement as HTMLButtonElement);
+      e.preventDefault();
+      all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus();
+      return;
+    }
     const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
     if (!d) return;
     e.preventDefault();
@@ -40,11 +52,12 @@ export function Pie(p: { x: number; y: number; title: string; items: PieItem[]; 
   const rx = small ? 44 : 58, ry = small ? 96 : 104;
   const cx = small ? W / 2 : clamp(p.x, 250, W - 250);   // a phone is only just wide enough: the ring sits in the middle
   // the name above the ring stays clear of the search bar (phone: it sits under the title)
-  const cy = clamp(p.y, ry + 84 + (small ? 124 : 72), H - ry - 70);
+  const lo = ry + 84 + (small ? 124 : 72), hi = H - ry - 70;
+  const cy = lo > hi ? hi : clamp(p.y, lo, hi);   // a short screen: the choices stay on it, the name can tuck under the top
   const n = list.length;
 
   return (
-    <div className="pie" ref={box} onKeyDown={onKey}>
+    <div className="pie" ref={box} onKeyDown={onKey} role="dialog" aria-modal="true" aria-label={p.title}>
       <div className="pie-scrim" onClick={p.onClose} aria-hidden="true" />
       <div className="pie-ring" role="menu" aria-label={step.title} key={stack.length}>
         <button className="pie-hub" style={{ left: cx, top: cy }} onClick={back} aria-label={stack.length > 1 ? 'Back' : 'Close'} title={stack.length > 1 ? 'Back' : 'Close'}>
