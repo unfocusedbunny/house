@@ -191,7 +191,6 @@ export default function App() {
         </>
       ) : (
         <>
-          <span className="badge" title="Visitors see made-up items. Changes vanish when you reload.">Demo</span>
           <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>
         </>
       )}
@@ -200,7 +199,7 @@ export default function App() {
   const brand = (
     <header className="brand">
       <div>
-        <h1>Old Wachthaus</h1>
+        <h1>Wachthaus: finding my stuff</h1>
         <p>A 3D map of our house</p>
       </div>
       {who}
@@ -221,7 +220,7 @@ export default function App() {
       {!FIND && (
         <>
           <header className="mini">
-            <h1>Old Wachthaus</h1>
+            <h1>Wachthaus:<span className="sub"> finding my stuff</span></h1>
             {who}
             <button className="helpbtn" aria-label="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => setHelp(h => !h)}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 9.2a2.9 2.9 0 1 1 4.1 2.6c-.8.4-1.3 1-1.3 1.9v.6" /><circle cx="12" cy="17.6" r=".6" /></svg>
@@ -330,7 +329,7 @@ export default function App() {
       {curtain && (
         <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">
           <Sun size={64} className="spin" />
-          <h2>Old Wachthaus</h2>
+          <h2>Wachthaus: finding my stuff</h2>
           {loadError ? <p>{loadError}</p> : (
             <>
               <div className="track" aria-hidden="true"><div className="fill" style={{ transform: `scaleX(${progress})` }} /></div>
@@ -353,7 +352,7 @@ export default function App() {
 }
 
 // Sims-style control wheel in the bottom-left corner (Mimi's sketch, Dec 3), Storybook look (round 2 kit):
-// a paper quarter with the walls button, the floor stepper, one white dial for turn + zoom with the
+// no casing (Mimi, Dec 3): the walls button, the floor stepper, one white dial for turn + zoom with the
 // shutter sun as its hub, and ⋯ for the extras. Pop-outs are paper pills above it.
 // Little isometric room: walls up = closed box, cutaway = back walls tall + front walls low, down = all low.
 // Each face is [path, opacity]; the back faces are trimmed where the low front walls sit, so nothing overlaps.
@@ -420,7 +419,6 @@ function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse
   const flip = (w: 'walls' | 'more') => setOpen(o => (o === w ? null : w));
   return (
     <nav className="wheel" aria-label="View" onClickCapture={onUse}>
-      <div className="quarter" aria-hidden="true" />
       <button className="kr walls" aria-expanded={open === 'walls'} aria-label={`${what}: ${WALL_NAME[view.walls]}`} title={`${what} (Home / End)`} onClick={() => flip('walls')}>
         <WallIcon m={view.walls} />
       </button>

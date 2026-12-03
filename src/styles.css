@@ -57,13 +57,12 @@ svg { flex: none; }
 .sun-mark svg { display: block; width: 100%; height: 100%; }
 
 /* ---------- title bar (top-left), help card, signature ---------- */
-/* no box: plain ink text on the scene, with the same faint paper glow as the signature so it reads over trees */
-.mini { position: absolute; z-index: 4; top: calc(var(--gap) + var(--st)); left: calc(var(--gap) + 6px + var(--sl)); display: flex; align-items: center; gap: 10px; }
-.mini h1, .mini .link { text-shadow: 0 0 2px var(--paper), 0 0 6px #fbf6ecd0, 0 0 12px #fbf6ec90; }
+/* no box, no glow: plain ink text on the scene (Mimi, Dec 3) */
+.mini { position: absolute; z-index: 4; top: calc(var(--gap) + var(--st)); left: calc(var(--gap) + 6px + var(--sl)); display: flex; align-items: center; gap: 18px; }
 .mini h1 { font: 650 21px/1.1 var(--display); font-variation-settings: 'SOFT' 100, 'WONK' 1; letter-spacing: -.01em; margin: 0; white-space: nowrap; }
 .helpbtn { width: 44px; height: 44px; border: 0; background: none; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
 .helpbtn:hover, .helpbtn[aria-expanded=true] { background: var(--ochre-soft); }
-.helpbtn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 2px var(--paper)) drop-shadow(0 0 5px #fbf6ecd0); }
+.helpbtn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 .helpbtn circle { fill: currentColor; }
 .helpcard { position: absolute; z-index: 4; top: calc(var(--gap) + var(--st) + 66px); left: calc(var(--gap) + var(--sl)); width: min(360px, calc(100% - 2 * var(--gap)));
   background: var(--paper); border: var(--stroke) solid var(--ink); border-radius: 16px; box-shadow: var(--shadow); padding: 14px 16px 16px; font-size: 14.5px; max-height: calc(100% - 100px - var(--st)); overflow: auto; }
@@ -71,8 +70,7 @@ svg { flex: none; }
 .helpcard .keys, .helpcard .touch { color: var(--muted); font-size: 13.5px; }
 @media (hover: none) { .helpcard .keys { display: none; } }
 @media (hover: hover) { .helpcard .touch { display: none; } }
-.signed { position: absolute; z-index: 2; right: calc(16px + var(--sr)); bottom: calc(12px + var(--sb)); margin: 0; font: 400 15px/1.6 var(--hand); color: var(--ink); pointer-events: none;
-  text-shadow: 0 0 2px var(--paper), 0 0 6px #fbf6ecd0, 0 0 12px #fbf6ec90; }
+.signed { position: absolute; z-index: 2; right: calc(16px + var(--sr)); bottom: calc(12px + var(--sb)); margin: 0; font: 400 15px/1.6 var(--hand); color: var(--ink); pointer-events: none; }
 .credits .signed { position: static; font-size: 13px; }
 
 /* ---------- quick tour (first visit) ---------- */
@@ -91,8 +89,6 @@ svg { flex: none; }
 .wheel { position: absolute; z-index: 3; left: var(--sl); bottom: var(--sb); width: 266px; height: 266px; transform-origin: 0 100%; pointer-events: none; }
 .wheel > * { position: absolute; pointer-events: auto; }
 .wheel > .cap { pointer-events: none; }
-.quarter { left: -3px; bottom: calc(-3px - var(--sb)); width: 269px; height: calc(269px + var(--sb)); border-top-right-radius: 269px 269px; background: var(--paper);
-  border: var(--stroke) solid var(--ink); box-shadow: 3px 0 0 var(--ink); }
 .kr { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; padding: 0; background: var(--paper); border: var(--stroke) solid var(--ink);
   box-shadow: var(--shadow); color: var(--ink); transition: transform 90ms, box-shadow 90ms; }
 .kr:hover { background: #fff; }
@@ -220,7 +216,8 @@ svg { flex: none; }
 /* ---------- phone ---------- */
 @media (max-width: 819px) {
   .mini { top: calc(8px + var(--st)); left: calc(16px + var(--sl)); right: calc(8px + var(--sr)); gap: 6px; }
-  .mini h1 { flex: 1; font-size: 19px; }
+  .mini h1 { flex: 1; font-size: 19px; white-space: normal; line-height: 1.05; }
+  .mini h1 .sub { display: block; font-size: 15px; }   /* too long for one line on a phone: subtitle drops below */
   .helpcard { top: calc(8px + var(--st) + 60px); left: calc(8px + var(--sl)); width: calc(100% - 16px - var(--sl) - var(--sr)); }
   .wheel { transform: scale(.8); }
   .floors button { position: relative; }
@@ -257,6 +254,7 @@ svg { flex: none; }
 /* ---------- very narrow phones ---------- */
 @media (max-width: 359px) {
   .mini h1 { font-size: 17px; }
+  .mini h1 .sub { font-size: 14px; }
   .mini .badge { display: none; }
   .signed { font-size: 12px; max-width: 92px; }
 }
