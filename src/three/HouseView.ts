@@ -102,7 +102,7 @@ function inkNormals(g: THREE.BufferGeometry): Float32Array | null {
 export class HouseView {
   readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false, look: 'ink' };
   onState?: (s: ViewState) => void;
-  onSpotClick?: (id: string | null) => void;
+  onSpotClick?: (id: string | null, x: number, y: number) => void;   // x, y: where you tapped, in page pixels
   onSpots?: (info: SpotInfo[]) => void;   // spots found again after a later model part arrived
   onFrame?: () => void;   // after each drawn frame (the dots on the spots follow the house)
   onPlace?: (p: PinDef | null) => void;   // "Drop a pin": where you tapped (null: nothing solid there)
@@ -771,6 +771,18 @@ export class HouseView {
     this.moving.add(m);
     this.kick();
   }
+  // every door and drawer of one storage spot (for "Open" / "Close" in its menu)
+  private spotMovers(id: string): Mover[] {
+    const out: Mover[] = [], o = this.spots.get(id)?.obj;
+    o?.traverse(k => { const m = this.movers.get(k); if (m) out.push(m); });
+    return out;
+  }
+  canOpen(id: string) { return this.spotMovers(id).length > 0; }
+  isOpen(id: string) { return this.spotMovers(id).some(m => m.to === 1); }
+  setOpen(id: string, open: boolean) {
+    for (const m of this.spotMovers(id)) if (m.to !== (open ? 1 : 0)) { m.to = open ? 1 : 0; this.moving.add(m); }
+    if (this.moving.size) this.kick();
+  }
   /** Close every door and drawer that's open. */
   closeAll() {
     for (const m of this.movers.values()) if (m.to || m.t) { m.to = 0; this.moving.add(m); }
@@ -841,7 +853,7 @@ export class HouseView {
     const hit = this.firstHit(e), mover = hit && this.moverOf(hit);
     if (mover) { this.toggle(mover); return; }   // a door or a drawer: open it (or close it), one at a time
     const s = this.spotOf(hit);
-    this.onSpotClick?.(s ? s.id : null);
+    this.onSpotClick?.(s ? s.id : null, e.clientX, e.clientY);
   };
   private hoverQueued = false;
   private onMove = (e: PointerEvent) => {

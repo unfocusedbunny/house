@@ -4,6 +4,7 @@ import { SPOTS, type SpotDef } from './data/spots';
 import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
 import { confidentSpot, rankSpots, searchItems, searchSpots, splitAdd, takeCategory } from './data/parse';
 import Lab from './Lab';
+import { Pie, type PieItem } from './Pie';
 
 const MODEL = '/model/manifest.json';
 // line style lab for the outline experiments: add ?lab to the link (always on in branch previews)
@@ -42,7 +43,12 @@ export default function App() {
   const [spotId, setSpotId] = useState<string | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
   const [dots, setDots] = useState(dotsOnAtStart);
-  const [placing, setPlacing] = useState<null | { at: PinDef | null }>(null);   // Drop a pin: waiting for a tap, then naming it
+  // Drop a pin: waiting for a tap, then naming it (carry: a thing that moves into the new pin, from its menu)
+  const [placing, setPlacing] = useState<null | { at: PinDef | null; carry?: string }>(null);
+  // the round menu (Sims-style) on a spot or on a thing in the card, centred where you tapped
+  const [pie, setPie] = useState<null | { kind: 'spot' | 'thing'; id: string; x: number; y: number }>(null);
+  const [editId, setEditId] = useState<string | null>(null);     // the thing open in the card's editor
+  const [cardMode, setCardMode] = useState<CardMode>('list');    // the card's name field, or its add box focused
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const say = (text: string, undo?: () => void) => setToast({ text, undo });
   const [curtain, setCurtain] = useState(true);
@@ -59,13 +65,15 @@ export default function App() {
   const endTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* private mode: it just shows again next time */ } };
 
   useEffect(() => store.subscribe(setItems), [store]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;   // the latest list, for menu actions picked a while after the menu opened
   useEffect(() => store.subscribeSpots(setCustoms), [store]);
 
   // ---------- login: the real list replaces the demo while someone is logged in ----------
   const real = useRef<{ store: Store & { stop(): void }; userId: string } | null>(null);
   const authOn = useRef(false);
   const closeAll = useCallback(() => {
-    setSpotId(null); setItemId(null); setPlacing(null);
+    setSpotId(null); setItemId(null); setPlacing(null); setPie(null); setEditId(null); setCardMode('list');
     const v = viewRef.current;
     if (v) { v.placing = false; v.focusSpot(null); }
   }, []);
@@ -113,18 +121,18 @@ export default function App() {
   const safely = (p: Promise<unknown>) => p.catch(e => say(String(e.message || e)));
 
   // ---------- the 3D house ----------
-  const openSpot = useRef<(id: string | null) => void>(() => {});
+  const openSpot = useRef<(id: string | null, x: number, y: number) => void>(() => {});
   useEffect(() => {
     const v = new HouseView(stageRef.current!);
     viewRef.current = v;
     if (location.search.includes('debug')) (window as unknown as { house: HouseView }).house = v;
     v.onState = setView;
-    // tapping a spot opens it; tapping empty space closes it (and leaves what you typed alone)
-    v.onSpotClick = id => openSpot.current(id);
+    // tapping a spot opens its menu; tapping empty space closes the card (and leaves what you typed alone)
+    v.onSpotClick = (id, x, y) => openSpot.current(id, x, y);
     v.onSpots = info => setMeta(m => ({ ...m, ...Object.fromEntries(info.map(i => [i.id, i])) }));
     v.onPlace = at => {
       if (!at) { say('Tap a floor or a piece of furniture'); return; }
-      setPlacing({ at });   // placing stays on: another tap moves the pin before you save it
+      setPlacing(p => ({ ...p, at }));   // placing stays on: another tap moves the pin before you save it (and keeps what it carries)
     };
     v.load(MODEL, setProgress)
       .then(() => {
@@ -172,13 +180,15 @@ export default function App() {
   // ---------- opening a spot, searching, adding ----------
   const go = (sid: string, iid: string | null = null) => {
     const v = viewRef.current;
-    setSpotId(sid); setItemId(iid); setQuery(''); setPlacing(null);
+    setSpotId(sid); setItemId(iid); setQuery(''); setPlacing(null); setPie(null); setEditId(null); setCardMode('list');
     inputRef.current?.blur();
     if (v) { v.placing = false; v.insets = cardInsets(); v.focusSpot(sid, true); }
   };
-  openSpot.current = id => {
+  // "Look inside": the spot's card, without moving the view unless the card would cover it
+  const showSpot = (id: string | null) => {
     const v = viewRef.current;
     if (!v) return;
+    if (id !== spotId) { setEditId(null); setCardMode('list'); }
     setSpotId(id); setItemId(null);
     if (id) setQuery('');
     // only move the view when the card would cover what you tapped
@@ -187,7 +197,13 @@ export default function App() {
     v.insets = ins;
     v.focusSpot(id, covered);
   };
-  const close = () => { setSpotId(null); setItemId(null); viewRef.current?.focusSpot(null); };
+  openSpot.current = (id, x, y) => {
+    if (placing) return;   // dropping a pin: taps place it
+    if (!id) { close(); return; }
+    setQuery(''); inputRef.current?.blur();
+    setPie({ kind: 'spot', id, x, y });
+  };
+  const close = () => { setSpotId(null); setItemId(null); setPie(null); setEditId(null); setCardMode('list'); viewRef.current?.focusSpot(null); };
 
   const add = async (raw: string, sid: string, tag: string | null = null) => {
     const { text, category: c } = takeCategory(raw);
@@ -229,24 +245,25 @@ export default function App() {
   };
 
   // ---------- drop a pin ----------
-  const startPin = () => {
+  const startPin = (carry?: string) => {
     const v = viewRef.current;
     if (!v) return;
     close(); setQuery('');
     v.placing = true;
-    setPlacing({ at: null });
+    setPlacing({ at: null, carry });
   };
   const pendingGo = useRef<string | null>(null);
   const cancelPin = () => { if (viewRef.current) viewRef.current.placing = false; setPlacing(null); };
   const savePin = async (name: string, first: string) => {
-    const at = placing?.at;
+    const at = placing?.at, carry = placing?.carry;
     if (!at) return;
     const id = newPinId();
     try {
       await store.saveSpot({ id, name, pos: at.pos, level: at.level });
       if (viewRef.current) viewRef.current.placing = false;
       setPlacing(null);
-      if (first.trim()) { const { text, category } = takeCategory(first); if (text) await store.add(capital(text), id, category); }
+      if (carry && itemsRef.current.some(i => i.id === carry)) await store.move(carry, id);
+      else if (first.trim()) { const { text, category } = takeCategory(first); if (text) await store.add(capital(text), id, category); }
       say(`Pinned “${name}”`);
       pendingGo.current = id;   // opens once the new pin is in the house (next render)
     } catch (e) { say(String((e as Error).message || e)); }
@@ -257,6 +274,7 @@ export default function App() {
   // arrows / WASD slide (Shift = faster), < > turn, + - zoom, M = what a drag does, / = search, Esc = close
   const escRef = useRef<() => boolean>(() => false);
   escRef.current = () => {
+    if (pie) { setPie(null); return true; }
     if (placing) { cancelPin(); return true; }
     if (spotId) { close(); return true; }
     return false;
@@ -264,7 +282,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const v = viewRef.current;
-      if (!v || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea')) return;
+      if (!v || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea, .pie')) return;
       if (e.key === 'Escape') { if (escRef.current()) e.preventDefault(); return; }
       if (v.hold(e.code, true, e.shiftKey)) { e.preventDefault(); return; }
       if (e.repeat && !['PageUp', 'PageDown'].includes(e.key)) { if ('<>,.+=-_'.includes(e.key)) e.preventDefault(); return; }
@@ -312,22 +330,105 @@ export default function App() {
   const rename = (name: string) => {
     if (!spot) return;
     const base = SPOTS.find(s => s.id === spot.id);
-    if (base && (!name || name === base.label)) { if (custom) safely(store.removeSpot(spot.id)); return; }   // back to its own name
+    if (base && (!name || name === base.label)) {   // back to its own name
+      if (custom?.hidden) safely(store.saveSpot({ ...custom, name: base.label }));   // (the row also keeps its dot hidden)
+      else if (custom) safely(store.removeSpot(spot.id));
+      return;
+    }
     if (!name) return;
-    safely(store.saveSpot({ id: spot.id, name, pos: custom?.pos ?? null, level: custom?.level ?? null }));
-  };
-  const removePin = () => {
-    if (!spot?.mine || !custom) return;
-    const keep = custom;
-    close();
-    safely(store.removeSpot(keep.id).then(() => say(`Removed the pin “${keep.name}”`, () => { safely(store.saveSpot(keep)); setToast(null); })));
+    safely(store.saveSpot({ id: spot.id, name, pos: custom?.pos ?? null, level: custom?.level ?? null, hidden: custom?.hidden }));
   };
 
-  const markers = useMemo(() => {
-    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine }));
-    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true });
+  // ---------- what the round menus do ----------
+  const label = (sid: string) => spotOf.get(sid)?.label ?? 'there';
+  const moveThing = (it: Item, to: string) => {
+    const from = it.spotId;
+    store.move(it.id, to).then(() => {
+      say(`Moved “${it.name}” to ${label(to)}`, () => { safely(store.move(it.id, from)); setToast(null); });
+      go(to, it.id);
+    }, e => say(String(e.message || e)));
+  };
+  const throwOut = (it: Item, done: string) => {
+    if (editId === it.id) setEditId(null);
+    safely(store.remove(it.id).then(() => say(`${done} “${it.name}”`, () => { safely(store.add(it.name, it.spotId, it.category)); setToast(null); })));
+  };
+  // a pin goes with what's in it: moved somewhere else first, or deleted too (Undo brings it all back)
+  const removePin = async (pid: string, to: string | null) => {
+    const keep = customs.find(c => c.id === pid);
+    if (!keep) return;
+    const things = itemsRef.current.filter(i => i.spotId === pid);
+    if (spotId === pid) close();
+    try {
+      await Promise.all(things.map(t => (to ? store.move(t.id, to) : store.remove(t.id))));
+      await store.removeSpot(pid);
+    } catch (e) { say(String((e as Error).message || e)); return; }
+    const what = !things.length ? '' : to ? `, ${things.length === 1 ? 'its thing' : 'its things'} went to ${label(to)}` : things.length === 1 ? ' and the thing in it' : ` and the ${things.length} things in it`;
+    say(`Deleted the pin “${keep.name}”${what}`, () => {
+      setToast(null);
+      safely(store.saveSpot(keep).then(() => Promise.all(things.map(t => (to ? store.move(t.id, pid) : store.add(t.name, pid, t.category))))));
+    });
+  };
+  // a built-in spot's dot can be hidden (it still shows when it's open or a search finds it)
+  const setHidden = (sid: string, hide: boolean) => {
+    const base = SPOTS.find(s => s.id === sid), c = customs.find(x => x.id === sid);
+    if (!base) return;
+    const name = c?.name ?? base.label;
+    const plain = !c || (c.name === base.label && !c.pos);   // the row would only be there to hide the dot
+    const save = (h: boolean) => (!h && plain ? store.removeSpot(sid) : store.saveSpot({ id: sid, name, pos: c?.pos ?? null, level: c?.level ?? null, hidden: h }));
+    safely(save(hide).then(() => say(hide ? `Hid the dot on ${name}. Tap the furniture to show it again` : `The dot on ${name} is back`, () => { safely(save(!hide)); setToast(null); })));
+  };
+  const hiddenIds = useMemo(() => new Set(customs.filter(c => c.hidden).map(c => c.id)), [customs]);
+
+  // Move to › floor › room › spot (a room with one spot, or a floor with one room, skips a step)
+  const moveTree = (except: string, run: (to: string) => void): PieItem[] => {
+    const floors: PieItem[] = [];
+    for (const f of ['ground floor', 'upstairs', 'attic', 'garden']) {
+      const here = spots.filter(s => s.id !== except && where(s.id) === f);
+      if (!here.length) continue;
+      const rooms = new Map<string, SpotDef[]>();
+      for (const s of here) { const r = s.mine ? 'Your pins' : s.room || capital(f); rooms.set(r, [...(rooms.get(r) ?? []), s]); }
+      const leaf = (s: SpotDef): PieItem => ({ label: s.label, run: () => run(s.id) });
+      const sub = rooms.size === 1 ? here.map(leaf) : [...rooms].map(([r, ss]) => (ss.length === 1 ? leaf(ss[0]) : { label: r, sub: ss.map(leaf) }));
+      floors.push({ label: capital(f), sub });
+    }
+    return floors;
+  };
+  const thingMenu = (it: Item): PieItem[] => [
+    { label: 'Move to', sub: [...moveTree(it.spotId, to => moveThing(it, to)), { label: 'A new pin', run: () => startPin(it.id) }] },
+    { label: 'Edit', run: () => { setCardMode('list'); setEditId(it.id); } },
+    { label: 'Throw out', sub: [
+      { label: 'Bin', run: () => throwOut(it, 'Binned') },
+      { label: 'Recycle', run: () => throwOut(it, 'Recycled') },
+      { label: 'Give away', run: () => throwOut(it, 'Gave away') },
+    ] },
+    { label: 'Delete', danger: true, run: () => throwOut(it, 'Deleted') },
+  ];
+  const spotMenu = (s: SpotDef): PieItem[] => {
+    const v = viewRef.current, n = items.filter(i => i.spotId === s.id).length;
+    const list: PieItem[] = [{ label: 'Look inside', hint: count(items, s.id), run: () => showSpot(s.id) }];
+    if (v?.canOpen(s.id)) { const open = v.isOpen(s.id); list.push({ label: open ? 'Close' : 'Open', run: () => v.setOpen(s.id, !open) }); }
+    list.push(
+      { label: 'Add a thing', run: () => { showSpot(s.id); setCardMode('add'); } },
+      { label: 'Rename', run: () => { showSpot(s.id); setCardMode('rename'); } },
+    );
+    if (s.mine) list.push(n
+      ? { label: 'Delete pin', danger: true, sub: [
+        { label: n === 1 ? 'Move its thing to' : 'Move its things to', sub: moveTree(s.id, to => removePin(s.id, to)) },
+        { label: n === 1 ? 'Delete it too' : 'Delete them too', danger: true, run: () => removePin(s.id, null) },
+      ] }
+      : { label: 'Delete pin', danger: true, run: () => removePin(s.id, null) });
+    else list.push(hiddenIds.has(s.id) ? { label: 'Show dot', run: () => setHidden(s.id, false) } : { label: 'Hide dot', run: () => setHidden(s.id, true) });
     return list;
-  }, [spots, placedAt]);
+  };
+  const pieSpot = pie?.kind === 'spot' ? spotOf.get(pie.id) : undefined;
+  const pieThing = pie?.kind === 'thing' ? items.find(i => i.id === pie.id) : undefined;
+  useEffect(() => { if (pie && !pieSpot && !pieThing) setPie(null); }, [pie, pieSpot, pieThing]);   // removed meanwhile (maybe on the other phone)
+
+  const markers = useMemo(() => {
+    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id) }));
+    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true, hidden: false });
+    return list;
+  }, [spots, placedAt, hiddenIds]);
   const sel = placing?.at ? NEW_PIN : spotId;
   const typing = !!query.trim();
 
@@ -337,7 +438,7 @@ export default function App() {
       {ready && v && (
         <Markers
           v={v} list={markers} sel={sel} hits={typing ? hits : null} dots={dots}
-          onPick={id => { if (id !== NEW_PIN) openSpot.current(id); }}
+          onPick={(id, el) => { if (id === NEW_PIN) return; const r = el.getBoundingClientRect(); openSpot.current(id, r.left + r.width / 2, r.top + r.height / 2); }}
         />
       )}
 
@@ -357,7 +458,7 @@ export default function App() {
       </header>
       {help && (
         <section className="helpcard" id="helpcard" aria-label="Help">
-          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture and finding my stuff. Next: doors and drawers that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
+          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture, finding my stuff and doors that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
           <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
           <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
           <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
@@ -381,7 +482,7 @@ export default function App() {
 
       {placing ? (
         <div className="findbar placing-bar" role="status">
-          <span className="banner">{placing.at ? 'Name your pin' : 'Tap where it is'}</span>
+          <span className="banner">{placing.at ? 'Name your pin' : placing.carry ? 'Tap where it goes' : 'Tap where it is'}</span>
           <button className="pill" onClick={cancelPin}>Cancel</button>
         </div>
       ) : (
@@ -389,7 +490,7 @@ export default function App() {
           <button className="pill tog" aria-pressed={dots} aria-label="Dots" onClick={() => setDots(d => !d)} title="Show the dots on the storage spots">
             <PinIcon /><span className="lbl">Dots</span>
           </button>
-          <button className="pill" aria-label="Drop a pin" onClick={startPin} title="Drop a pin for a place that isn't a cupboard or a shelf">
+          <button className="pill" aria-label="Drop a pin" onClick={() => startPin()} title="Drop a pin for a place that isn't a cupboard or a shelf">
             <PinPlusIcon /><span className="lbl">Drop a pin</span>
           </button>
           <form className="search" onSubmit={e => { e.preventDefault(); onEnter(); }} role="search">
@@ -459,24 +560,34 @@ export default function App() {
       )}
 
       {placing?.at ? (
-        <NewPin key="new" where={where(NEW_PIN)} onSave={savePin} onCancel={cancelPin} />
+        <NewPin key="new" where={where(NEW_PIN)} carry={items.find(i => i.id === placing.carry) ?? null} onSave={savePin} onCancel={cancelPin} />
       ) : spot && !typing ? (
         <SpotCard
           key={spot.id}
-          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} spots={spots} categories={categories}
-          renamed={!!custom && !spot.mine}
+          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories}
+          hidden={hiddenIds.has(spot.id)} mode={cardMode} onMode={setCardMode} editId={editId} onEditId={setEditId}
           onClose={close}
           onRename={rename}
-          onRemovePin={removePin}
+          onRemovePin={() => removePin(spot.id, null)}
+          onShowDot={() => setHidden(spot.id, false)}
           onAdd={name => add(name, spot.id)}
           onEdit={(id, patch) => safely(store.edit(id, patch))}
-          onMove={(id, to) => { store.move(id, to).then(() => { say(`Moved to ${spotOf.get(to)?.label ?? 'there'}`); go(to, id); }, e => say(String(e.message || e))); }}
-          onRemove={id => {
-            const it = items.find(i => i.id === id);
-            safely(store.remove(id).then(() => it && say(`Removed “${it.name}”`, () => { safely(store.add(it.name, it.spotId, it.category)); setToast(null); })));
+          onThing={(id, el) => {
+            // the menu pops out beside the card (laptop) or above it (phone), so it doesn't sit on the list
+            const r = el.getBoundingClientRect(), c = el.closest('.card')!.getBoundingClientRect();
+            setPie(wide() ? { kind: 'thing', id, x: c.left - 230, y: r.top + r.height / 2 } : { kind: 'thing', id, x: window.innerWidth / 2, y: c.top - 160 });
           }}
         />
       ) : null}
+
+      {pie && (pieSpot || pieThing) && (
+        <Pie
+          key={`${pie.kind}:${pie.id}:${pie.x}:${pie.y}`} x={pie.x} y={pie.y} hub={<Sun size={30} />}
+          title={pieSpot ? pieSpot.label : pieThing!.name}
+          items={pieSpot ? spotMenu(pieSpot) : thingMenu(pieThing!)}
+          onClose={() => setPie(null)}
+        />
+      )}
 
       {view && <Wheel view={view} v={v} onUse={tour ? endTour : undefined} />}
       {LAB && <Lab v={v} ready={ready} appLook={view?.look} />}
@@ -671,7 +782,7 @@ const PinPlusIcon = () => (
 // Dots on the storage spots, in the style of Mimi's cell model: a white dot with an ink outline in a soft halo.
 // They follow the house every frame it's drawn; React only re-renders when the list changes.
 // The open one is ink, your own pins have a dashed halo, search matches stay strong while the rest fade.
-function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string) => void }) {
+function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const { v } = p;
   useEffect(() => {
@@ -695,14 +806,14 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
     <div className="markers" ref={box}>
       {p.list.map(m => {
         const sel = m.id === p.sel, hit = !!p.hits?.has(m.id);
-        // switched off: only the open one and search matches stay
-        const want = sel || hit || p.dots;
+        // switched off (or this one hidden): only the open one and search matches stay
+        const want = sel || hit || (p.dots && !m.hidden);
         const dim = !!p.hits?.size && !hit && !sel;
         return (
           <button
             key={m.id} data-id={m.id} data-want={want ? '1' : '0'} hidden
             className={`mk${sel ? ' sel' : ''}${hit ? ' hit' : ''}${dim ? ' dim' : ''}${m.mine ? ' mine' : ''}`}
-            aria-label={m.label} onClick={() => p.onPick(m.id)}
+            aria-label={m.label} aria-haspopup="menu" onClick={e => p.onPick(m.id, e.currentTarget)}
           >
             <i /><span className="tip" aria-hidden="true">{m.label}</span>
           </button>
@@ -712,26 +823,30 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
   );
 }
 
+type CardMode = 'list' | 'rename' | 'add';
 function SpotCard(p: {
-  spot: SpotDef; where: string; items: Item[]; hi: string | null; spots: SpotDef[]; categories: string[]; renamed: boolean;
-  onClose: () => void; onRename: (name: string) => void; onRemovePin: () => void; onAdd: (name: string) => void;
-  onEdit: (id: string, patch: ItemEdit) => void; onMove: (id: string, to: string) => void; onRemove: (id: string) => void;
+  spot: SpotDef; where: string; items: Item[]; hi: string | null; categories: string[]; hidden: boolean;
+  mode: CardMode; onMode: (m: CardMode) => void; editId: string | null; onEditId: (id: string | null) => void;
+  onClose: () => void; onRename: (name: string) => void; onRemovePin: () => void; onShowDot: () => void; onAdd: (name: string) => void;
+  onEdit: (id: string, patch: ItemEdit) => void; onThing: (id: string, el: HTMLElement) => void;
 }) {
   const [text, setText] = useState('');
-  const [naming, setNaming] = useState(false);
   const [name, setName] = useState(p.spot.label);
-  const [open, setOpen] = useState<string | null>(null);   // the thing you're editing
+  const naming = p.mode === 'rename';
+  const addRef = useRef<HTMLInputElement>(null);
   const sub = p.spot.mine ? `Your pin, ${p.where}` : place(p.spot.room, p.where);
   const named = useRef(false);   // Enter or Escape already ended this rename (the input's blur comes after)
-  const startNaming = () => { named.current = false; setName(p.spot.label); setNaming(true); };
-  const saveName = () => { if (named.current) return; named.current = true; setNaming(false); const n = name.trim(); if (n !== p.spot.label) p.onRename(n); };
+  // "Rename" or "Add a thing" from the round menu
+  useEffect(() => { if (naming) { named.current = false; setName(p.spot.label); } }, [naming, p.spot.label]);
+  useEffect(() => { if (p.mode === 'add') { addRef.current?.focus(); p.onMode('list'); } }, [p.mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveName = () => { if (named.current) return; named.current = true; p.onMode('list'); const n = name.trim(); if (n !== p.spot.label) p.onRename(n); };
   return (
     <section className="card" aria-label={p.spot.label}>
       <div className="grab" aria-hidden="true" />
       <div className="head">
         {naming ? (
           <form className="namefield" onSubmit={e => { e.preventDefault(); saveName(); }}>
-            <input autoFocus value={name} onChange={e => setName(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Escape') { named.current = true; setNaming(false); } }}
+            <input autoFocus value={name} onChange={e => setName(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Escape') { named.current = true; p.onMode('list'); } }}
               aria-label="New name" maxLength={80} placeholder={p.spot.mine ? 'Name this pin' : 'Leave empty for the old name'} />
           </form>
         ) : (
@@ -741,25 +856,22 @@ function SpotCard(p: {
           </div>
         )}
         <div className="tools">
-          {!naming && <button className="iconbtn" aria-label={`Rename ${p.spot.label}`} title="Rename" onClick={startNaming}><PenIcon /></button>}
+          {!naming && <button className="iconbtn" aria-label={`Rename ${p.spot.label}`} title="Rename" onClick={() => p.onMode('rename')}><PenIcon /></button>}
           <button className="iconbtn" aria-label="Close" onClick={p.onClose}>×</button>
         </div>
       </div>
       {p.items.length ? (
         <ul className="things">
           {p.items.map(it => (
-            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${open === it.id ? ' open' : ''}`}>
-              {open === it.id ? (
-                <ThingEditor it={it} spot={p.spot} spots={p.spots} categories={p.categories}
-                  onDone={patch => { setOpen(null); if (patch) p.onEdit(it.id, patch); }}
-                  onMove={to => { setOpen(null); p.onMove(it.id, to); }}
-                  onRemove={() => { setOpen(null); p.onRemove(it.id); }} />
+            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}`}>
+              {p.editId === it.id ? (
+                <ThingEditor it={it} categories={p.categories} onDone={patch => { p.onEditId(null); if (patch) p.onEdit(it.id, patch); }} />
               ) : (
-                <button className="thing" onClick={() => setOpen(it.id)} aria-label={`${it.name}: change, move or remove`}>
+                <button className="thing" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={`${it.name}: move, edit or throw out`}>
                   <span className="name">{it.name}</span>
                   {it.category && <em className="tag">{it.category}</em>}
                   {it.id === p.hi && <span className="found">found</span>}
-                  <span className="chev" aria-hidden="true">›</span>
+                  <span className="chev" aria-hidden="true">⋯</span>
                 </button>
               )}
             </li>
@@ -767,22 +879,24 @@ function SpotCard(p: {
         </ul>
       ) : <p className="empty">Nothing here yet.</p>}
       <form className="addhere" onSubmit={e => { e.preventDefault(); if (text.trim()) { p.onAdd(text.trim()); setText(''); } }}>
-        <input value={text} onChange={e => setText(e.target.value)} placeholder="Add something here" aria-label={`Add something to ${p.spot.label}`} enterKeyHint="done" maxLength={200} />
+        <input ref={addRef} value={text} onChange={e => setText(e.target.value)} placeholder="Add something here" aria-label={`Add something to ${p.spot.label}`} enterKeyHint="done" maxLength={200} />
         <button className="pill" disabled={!text.trim()}>Add</button>
       </form>
-      {p.spot.mine && (
+      {p.spot.mine ? (
         <div className="foot">
           {p.items.length
-            ? <p className="hint">To remove this pin, move or remove what’s in it first.</p>
-            : <button className="link danger" onClick={p.onRemovePin}>Remove this pin</button>}
+            ? <p className="hint">To delete this pin, tap its dot: you can move what’s in it, or delete it too.</p>
+            : <button className="link danger" onClick={p.onRemovePin}>Delete this pin</button>}
         </div>
-      )}
+      ) : p.hidden ? (
+        <div className="foot"><p className="hint">Its dot is hidden. <button className="link" onClick={p.onShowDot}>Show it again</button></p></div>
+      ) : null}
     </section>
   );
 }
 
-// tap a thing: rename it, give it a category, move it somewhere else or remove it
-function ThingEditor(p: { it: Item; spot: SpotDef; spots: SpotDef[]; categories: string[]; onDone: (patch: ItemEdit | null) => void; onMove: (to: string) => void; onRemove: () => void }) {
+// "Edit" in a thing's menu: its name and its category
+function ThingEditor(p: { it: Item; categories: string[]; onDone: (patch: ItemEdit | null) => void }) {
   const [name, setName] = useState(p.it.name);
   const [cat, setCat] = useState(p.it.category ?? '');
   const listId = 'cats-' + p.it.id;
@@ -795,18 +909,12 @@ function ThingEditor(p: { it: Item; spot: SpotDef; spots: SpotDef[]; categories:
     p.onDone(Object.keys(patch).length ? patch : null);
   };
   return (
-    <form className="editor" onSubmit={e => { e.preventDefault(); done(); }} onKeyDown={e => { if (e.key === 'Escape') p.onDone(null); }}>
+    <form className="editor" onSubmit={e => { e.preventDefault(); done(); }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); p.onDone(null); } }}>
       <label><span>Name</span><input autoFocus value={name} onChange={e => setName(e.target.value)} maxLength={200} /></label>
       <label><span>Category</span><input value={cat} onChange={e => setCat(e.target.value)} list={listId} placeholder="None" maxLength={40} /></label>
       <datalist id={listId}>{p.categories.map(c => <option key={c} value={c} />)}</datalist>
-      <label><span>Move to</span>
-        <select value="" onChange={e => e.target.value && p.onMove(e.target.value)}>
-          <option value="">Stays here</option>
-          {p.spots.filter(s => s.id !== p.spot.id).map(s => <option key={s.id} value={s.id}>{s.label}{s.room ? ` (${s.room})` : ''}</option>)}
-        </select>
-      </label>
       <div className="row-btns">
-        <button type="button" className="link danger" onClick={p.onRemove}>Remove</button>
+        <button type="button" className="link" onClick={() => p.onDone(null)}>Cancel</button>
         <button className="pill">Done</button>
       </div>
     </form>
@@ -814,19 +922,22 @@ function ThingEditor(p: { it: Item; spot: SpotDef; spots: SpotDef[]; categories:
 }
 
 // after tapping the house in "Drop a pin": name the place, and optionally the first thing in it
-function NewPin(p: { where: string; onSave: (name: string, first: string) => void; onCancel: () => void }) {
+// (or, from a thing's "Move to › A new pin", the thing that's moving there)
+function NewPin(p: { where: string; carry: Item | null; onSave: (name: string, first: string) => void; onCancel: () => void }) {
   const [name, setName] = useState('');
   const [first, setFirst] = useState('');
   return (
     <section className="card" aria-label="New pin">
       <div className="grab" aria-hidden="true" />
       <div className="head">
-        <div><h2>New pin</h2><p className="sub">{capital(p.where)}</p></div>
+        <div><h2>New pin</h2><p className="sub">{capital(p.where)}. Tap the house again to move it.</p></div>
         <div className="tools"><button className="iconbtn" aria-label="Cancel" onClick={p.onCancel}>×</button></div>
       </div>
       <form className="editor newpin" onSubmit={e => { e.preventDefault(); if (name.trim()) p.onSave(capital(name.trim()), first); }}>
         <label><span>What’s this place?</span><input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Behind the sofa" maxLength={80} /></label>
-        <label><span>What’s there? (optional)</span><input value={first} onChange={e => setFirst(e.target.value)} placeholder="Yoga mat" maxLength={200} /></label>
+        {p.carry
+          ? <p className="hint">Moving here: <b>{p.carry.name}</b></p>
+          : <label><span>What’s there? (optional)</span><input value={first} onChange={e => setFirst(e.target.value)} placeholder="Yoga mat" maxLength={200} /></label>}
         <div className="row-btns">
           <button type="button" className="link" onClick={p.onCancel}>Cancel</button>
           <button className="pill" disabled={!name.trim()}>Save pin</button>
