@@ -487,7 +487,10 @@ export default function App() {
         </div>
       ) : (
         <div className="findbar">
-          <button className="pill tog" aria-pressed={dots} aria-label="Dots" onClick={() => setDots(d => !d)} title="Show the dots on the storage spots">
+          {/* walls up hides the dots inside, so the button only looks on when they can show; a tap then cuts the walls away */}
+          <button className="pill tog" aria-pressed={dots && view?.walls !== 'up'} aria-label="Dots"
+            onClick={() => { if (view?.walls === 'up') { setDots(true); viewRef.current?.setWalls('cut'); } else setDots(d => !d); }}
+            title={view?.walls === 'up' ? 'Cut the walls away to show the dots' : 'Show the dots on the storage spots'}>
             <PinIcon /><span className="lbl">Dots</span>
           </button>
           <button className="pill" aria-label="Drop a pin" onClick={() => startPin()} title="Drop a pin for a place that isn't a cupboard or a shelf">
