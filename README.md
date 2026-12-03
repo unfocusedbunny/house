@@ -1,4 +1,4 @@
-# Wachthaus: finding my stuff
+# Wachthaus: Finding my stuff
 
 A cosy 3D map of our house: search for a thing and the camera flies to where it lives; add things with one line
 (`winter boots → shoe rack`). Visitors get a demo with made-up items; the real list is behind a login.
