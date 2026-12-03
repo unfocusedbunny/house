@@ -99,22 +99,33 @@ export default function App() {
     return () => v.dispose();
   }, []);
 
-  // Sims keys: Page Up / Down = floors, Home / End = walls, M = Move (not while typing)
+  // Sims 2 keys (not while typing): Page Up / Down = floors, Home / End = walls (on a MacBook: fn + arrows),
+  // arrows / WASD slide (Shift = faster), < > turn, + - zoom, M = what a drag does
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const v = viewRef.current;
-      if (!v || (e.target as HTMLElement).closest('input, select, textarea')) return;
+      if (!v || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea')) return;
+      if (v.hold(e.code, true, e.shiftKey)) { e.preventDefault(); return; }
+      if (e.repeat && !['PageUp', 'PageDown'].includes(e.key)) { if ('<>,.+=-_'.includes(e.key)) e.preventDefault(); return; }
       if (e.key === 'PageUp') v.setLevel(v.state.level + 1);
       else if (e.key === 'PageDown') v.setLevel(v.state.level - 1);
       else if (e.key === 'Home') v.stepWalls(-1);
       else if (e.key === 'End') v.stepWalls(1);
+      else if (e.key === '<' || e.key === ',') v.turn(-1);
+      else if (e.key === '>' || e.key === '.') v.turn(1);
+      else if (e.key === '+' || e.key === '=') v.zoom(1);
+      else if (e.key === '-' || e.key === '_') v.zoom(-1);
       else if (e.key === 'm' || e.key === 'M') v.toggleMove();
       else if (e.key === '/') { inputRef.current?.focus(); }
       else return;
       e.preventDefault();
     };
+    const onUp = (e: KeyboardEvent) => { viewRef.current?.hold(e.code, false, e.shiftKey); };
+    const drop = () => viewRef.current?.releaseAll();   // switching tabs mid-press: don't keep sliding
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('keyup', onUp);
+    window.addEventListener('blur', drop);
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('keyup', onUp); window.removeEventListener('blur', drop); };
   }, []);
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.undo ? 5000 : 2600); return () => clearTimeout(t); }, [toast]);
@@ -176,7 +187,7 @@ export default function App() {
   );
   const credits = (
     <footer className="credits">
-      <p className="keys">Drag to spin, scroll to zoom. Keys: Page Up/Down floors, Home/End walls, M move{FIND ? ', / search' : ''}.</p>
+      <p className="keys">Drag to move, drag with the wheel pressed (or Shift + drag) to turn, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows){FIND ? ', / search' : ''}.</p>
       <p>Built to help find my stuff in my house.</p>
       <p>Made by Mimi, built with Claude.</p>
     </footer>
