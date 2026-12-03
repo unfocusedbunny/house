@@ -422,7 +422,7 @@ export default function App() {
   };
   const pieSpot = pie?.kind === 'spot' ? spotOf.get(pie.id) : undefined;
   const pieThing = pie?.kind === 'thing' ? items.find(i => i.id === pie.id) : undefined;
-  useEffect(() => { if (pie && !pieSpot && !pieThing) setPie(null); });   // removed meanwhile (maybe on the other phone)
+  useEffect(() => { if (pie && !pieSpot && !pieThing) setPie(null); }, [pie, pieSpot, pieThing]);   // removed meanwhile (maybe on the other phone)
 
   const markers = useMemo(() => {
     const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id) }));
