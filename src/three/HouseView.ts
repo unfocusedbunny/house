@@ -16,11 +16,12 @@ export const LEVELS = ['Ground', 'Upstairs', 'Attic'] as const;
 
 // Real sun positions for the house on a mid-July day, in summer time.
 // az = compass bearing (0 north, 90 east), el = height above the horizon, both in degrees.
+// The sun slider runs 0..3 between these; in-between times blend the two neighbours.
 export const SUNS = [
-  { label: '8 am', az: 80, el: 20, col: 0xffdcb6, k: 0.9, sky: 0xf4f6ff, h: 0.68 },
-  { label: '1 pm', az: 163, el: 64, col: 0xfff7ec, k: 1.0, sky: 0xffffff, h: 0.8 },
-  { label: '5 pm', az: 257, el: 41, col: 0xfff0da, k: 0.95, sky: 0xffffff, h: 0.75 },
-  { label: '8 pm', az: 290, el: 11, col: 0xffa560, k: 1.0, sky: 0xe8d8ff, h: 0.52 },
+  { label: '8 am', hr: 8, az: 80, el: 20, col: 0xffdcb6, k: 0.9, sky: 0xf4f6ff, h: 0.68 },
+  { label: '1 pm', hr: 13, az: 163, el: 64, col: 0xfff7ec, k: 1.0, sky: 0xffffff, h: 0.8 },
+  { label: '5 pm', hr: 17, az: 257, el: 41, col: 0xfff0da, k: 0.95, sky: 0xffffff, h: 0.75 },
+  { label: '8 pm', hr: 20, az: 290, el: 11, col: 0xffa560, k: 1.0, sky: 0xe8d8ff, h: 0.52 },
 ];
 // true north and east in the model's own frame (the house is turned about 52 degrees off north)
 const NORTH = [-0.784, 0.62], EAST = [0.62, 0.784];
@@ -43,12 +44,66 @@ type Spot = {
 type Part = { name: string; file: string; bytes: number; wait?: boolean };
 
 // scratch objects reused every frame (no garbage while you spin the house)
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _line = new THREE.Line3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _line = new THREE.Line3(), _sph = new THREE.Spherical();
+const _c0 = new THREE.Color(), _c1 = new THREE.Color();
 const WALLS = (['GF', 'UF'] as const).flatMap(fl => Object.entries(SIDES).map(([side, [nx, nz]]) =>
   ({ fl, nx, nz, full: `Wall_${fl}_${side}`, stub: `Wall_${fl}_${side}_stub` })));
 const ROOFS = Object.entries(SIDES).map(([side, [nx, nz]]) => ({ name: `Roof_${side}`, nx, nz }));
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+// Ink outlines, like the look-4 renders: a line round the edge of each thing, none inside its surfaces.
+// Things get a back-facing twin, pushed out a few screen pixels and drawn in ink, so the lines stay the
+// same thickness however far you zoom out. Twins are merged per piece that shows/hides on its own
+// (a wall, a roof side, a floor...), so it's ~50 extra draws, not one per object.
+const INK_PX = 1.3;   // line width in CSS pixels
+function makeInkMat() {
+  return new THREE.ShaderMaterial({
+    uniforms: { color: { value: new THREE.Color(0x3e3b38) }, width: { value: INK_PX }, res: { value: new THREE.Vector2(1, 1) } },
+    vertexShader: `
+      attribute vec3 inkNormal;
+      uniform float width;
+      uniform vec2 res;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        mv.xyz *= 1.0004;   // a hair further away, so things standing on the floor don't flicker ink onto it
+        vec4 clip = projectionMatrix * mv;
+        vec2 d = (projectionMatrix * vec4(normalMatrix * inkNormal, 0.0)).xy;
+        float l = length(d);
+        if (l > 1e-6) clip.xy += d / l * width / res * 2.0 * clip.w;
+        gl_Position = clip;
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      void main() {
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.BackSide,
+  });
+}
+// one outward direction per corner (the average of the faces that meet there), so lines don't break at corners
+const inkCache = new WeakMap<THREE.BufferGeometry, Float32Array | null>();
+function inkNormals(g: THREE.BufferGeometry): Float32Array | null {
+  if (inkCache.has(g)) return inkCache.get(g)!;
+  const pos = g.getAttribute('position'), nor = g.getAttribute('normal');
+  if (!pos || !nor || g.drawRange.count !== Infinity) { inkCache.set(g, null); return null; }
+  const n = pos.count, at = new Map<string, number>(), acc: number[] = [], idx = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    const key = Math.round(pos.getX(i) * 1e4) + ',' + Math.round(pos.getY(i) * 1e4) + ',' + Math.round(pos.getZ(i) * 1e4);
+    let j = at.get(key);
+    if (j === undefined) { j = acc.length / 3; at.set(key, j); acc.push(0, 0, 0); }
+    acc[3 * j] += nor.getX(i); acc[3 * j + 1] += nor.getY(i); acc[3 * j + 2] += nor.getZ(i);
+    idx[i] = j;
+  }
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const j = idx[i], x = acc[3 * j], y = acc[3 * j + 1], z = acc[3 * j + 2], l = Math.hypot(x, y, z) || 1;
+    out[3 * i] = x / l; out[3 * i + 1] = y / l; out[3 * i + 2] = z / l;
+  }
+  inkCache.set(g, out);
+  return out;
+}
 
 export class HouseView {
   readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false };
@@ -73,7 +128,8 @@ export class HouseView {
   private pin: THREE.Group;
   private pinBase = new THREE.Vector3();
   private pinUntil = 0;
-  private flight: { t0: number; dur: number; p0: THREE.Vector3; p1: THREE.Vector3; t0v: THREE.Vector3; t1v: THREE.Vector3 } | null = null;
+  private flight: { t0: number; dur: number; p0: THREE.Vector3; p1: THREE.Vector3; t0v: THREE.Vector3; t1v: THREE.Vector3;
+    orb?: { s0: THREE.Spherical; s1: THREE.Spherical } } | null = null;   // orb: swing round the target (turn / zoom buttons)
   private frame = 0;
   private needsRender = true;
   private shadowDirty = true;
@@ -87,6 +143,7 @@ export class HouseView {
   private multi = false;
   private spotList: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number } }[] = [];
   private slow = 0;
+  private inkMat = makeInkMat();
   private lastFrame = 0;
 
   private el: HTMLElement;
@@ -230,7 +287,7 @@ export class HouseView {
       if (o.name !== 'Tree_Plane_crown' || o.userData.crown) return;
       o.userData.crown = true;
       const meshes: THREE.Mesh[] = [];
-      o.traverse(k => { if ((k as THREE.Mesh).isMesh && !k.userData.ghost) meshes.push(k as THREE.Mesh); });
+      o.traverse(k => { if ((k as THREE.Mesh).isMesh && !k.userData.ghost && !k.userData.ink) meshes.push(k as THREE.Mesh); });
       for (const k of meshes) if (!k.userData.ownMat) { k.material = (k.material as THREE.Material).clone(); k.userData.ownMat = true; }
       // depth-only twins: when faded, only the crown's front surface shows (one soft layer, not a green fog)
       const ghosts = meshes.map(k => {
@@ -252,8 +309,79 @@ export class HouseView {
       this.inWalls.push({ fl: m[1], full: o, stub, c: box.getCenter(new THREE.Vector3()),
         n: size.x < size.z ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1) });
     });
+    this.inkUp();
     this.shadowDirty = true;
     this.apply();
+  }
+
+  // every piece that the floor / wall / garden buttons show or hide on its own
+  private toggles() {
+    const t = new Set<THREE.Object3D>();
+    const add = (o?: THREE.Object3D) => { if (o) t.add(o); };
+    for (const n of ['Level_UF', 'Level_Attic', 'Roof', 'Garden', 'Garden_Plants', 'Lot', 'Tree_Plane_trunk']) add(this.get(n));
+    for (const r of ROOFS) add(this.get(r.name));
+    for (const w of WALLS) { add(this.get(w.full)); add(this.get(w.stub)); }
+    for (const w of this.inWalls) { add(w.full); add(w.stub); }
+    return t;
+  }
+
+  private inkUp() {
+    const t = this.toggles(), crown = new Set(this.crowns.flatMap(c => c.meshes));
+    const groups = new Map<THREE.Object3D, THREE.Mesh[]>();
+    const solo: THREE.Mesh[] = [];
+    this.house.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.inked || mesh.userData.ink || mesh.userData.ghost) return;
+      mesh.userData.inked = true;
+      if (Array.isArray(mesh.material) || (mesh.material as THREE.Material).transparent || !inkNormals(mesh.geometry)) return;
+      if (crown.has(mesh)) { solo.push(mesh); return; }   // tree crowns fade on their own: own twin
+      let root: THREE.Object3D = mesh;
+      while (root !== this.house && !t.has(root)) root = root.parent!;
+      if (!groups.has(root)) groups.set(root, []);
+      groups.get(root)!.push(mesh);
+    });
+    for (const [root, meshes] of groups) root.add(this.inkMesh(this.mergeInk(root, meshes)));
+    for (const mesh of solo) {
+      const ink = this.inkMesh(this.mergeInk(mesh, [mesh]));
+      ink.renderOrder = mesh.renderOrder;
+      mesh.add(ink);
+      mesh.userData.inkTwin = ink;
+    }
+  }
+
+  private inkMesh(g: THREE.BufferGeometry) {
+    const ink = new THREE.Mesh(g, this.inkMat);
+    ink.userData.prepped = ink.userData.inked = ink.userData.ink = true;
+    ink.raycast = () => {};   // never picked by a tap
+    ink.matrixAutoUpdate = false;   // sits exactly on its piece
+    return ink;
+  }
+
+  // the meshes' shapes baked into the root's own space, with their corner directions
+  private mergeInk(root: THREE.Object3D, meshes: THREE.Mesh[]) {
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), m4 = new THREE.Matrix4(), nm = new THREE.Matrix3();
+    let nv = 0, ni = 0;
+    for (const k of meshes) { const c = k.geometry.getAttribute('position').count; nv += c; ni += k.geometry.index?.count ?? c; }
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3);
+    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let v0 = 0, i0 = 0;
+    for (const k of meshes) {
+      const g = k.geometry, p = g.getAttribute('position'), n = inkNormals(g)!;
+      m4.multiplyMatrices(inv, k.matrixWorld); nm.getNormalMatrix(m4);
+      for (let i = 0; i < p.count; i++) {
+        _a.fromBufferAttribute(p, i).applyMatrix4(m4); _a.toArray(pos, (v0 + i) * 3);
+        _b.fromArray(n, i * 3).applyMatrix3(nm).normalize(); _b.toArray(nor, (v0 + i) * 3);
+      }
+      if (g.index) for (let j = 0; j < g.index.count; j++) idx[i0 + j] = g.index.getX(j) + v0;
+      else for (let j = 0; j < p.count; j++) idx[i0 + j] = v0 + j;
+      v0 += p.count; i0 += g.index?.count ?? p.count;
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    out.setAttribute('inkNormal', new THREE.BufferAttribute(nor, 3));
+    out.setIndex(new THREE.BufferAttribute(idx, 1));
+    out.computeBoundingSphere();
+    return out;
   }
 
   private offsetMat(m: THREE.Material, k: number) {   // a copy of m pushed back k steps in depth ties
@@ -297,7 +425,7 @@ export class HouseView {
       const mats: THREE.MeshStandardMaterial[] = [];
       obj.traverse(k => {
         const mesh = k as THREE.Mesh;
-        if (!mesh.isMesh) return;
+        if (!mesh.isMesh || mesh.userData.ink) return;
         this.meshOwner.set(mesh, s.id);
         const arr = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const own = arr.map(mm => {
@@ -374,14 +502,27 @@ export class HouseView {
   setWalls(w: Walls) { this.state.walls = w; this.apply(); this.emit(); }
   stepWalls(d: number) { const o: Walls[] = ['up', 'cut', 'down']; const i = o.indexOf(this.state.walls) + d; if (i >= 0 && i < 3) this.setWalls(o[i]); }
   cycleGarden() { this.state.garden = ({ all: 'ground', ground: 'off', off: 'all' } as const)[this.state.garden]; this.apply(); this.emit(); }
-  cycleSun() { this.state.sun = (this.state.sun + 1) % SUNS.length; this.apply(); this.emit(); }
+  setSun(x: number) { this.state.sun = Math.max(0, Math.min(SUNS.length - 1, x)); this.placeSun(); this.invalidate(); this.emit(); }
+  // wheel buttons: turn 45 degrees round what you're looking at, or step in / out
+  turn(dir: 1 | -1) { this.swing(s => { s.theta += dir * Math.PI / 4; }); }
+  zoom(dir: 1 | -1) {
+    const c = this.controls;
+    this.swing(s => { s.radius = THREE.MathUtils.clamp(s.radius * (dir > 0 ? 0.72 : 1 / 0.72), c.minDistance, c.maxDistance); });
+  }
+  private swing(change: (s: THREE.Spherical) => void) {
+    const t = this.controls.target, f = this.flight;
+    const s0 = new THREE.Spherical().setFromVector3(_a.copy(this.camera.position).sub(t));
+    const s1 = f?.orb ? f.orb.s1.clone() : s0.clone();   // pressed again mid-swing: carry on from where it was heading
+    change(s1);
+    this.flight = { t0: performance.now(), dur: 420, p0: this.camera.position.clone(), p1: this.camera.position.clone(), t0v: t.clone(), t1v: t.clone(), orb: { s0, s1 } };
+    this.kick();
+  }
   toggleMove() {
     this.state.move = !this.state.move;
     this.controls.mouseButtons.LEFT = this.state.move ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
     this.controls.touches.ONE = this.state.move ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
     this.emit();
   }
-  resetView() { this.flight = null; this.homeView(); this.apply(); this.invalidate(); }
 
   private homeView() {
     const c = this.controls;
@@ -402,7 +543,9 @@ export class HouseView {
   }
 
   private placeSun() {
-    const s = SUNS[this.state.sun];
+    const x = this.state.sun, i = Math.min(Math.floor(x), SUNS.length - 2), k = x - i, s0 = SUNS[i], s1 = SUNS[i + 1];
+    const mix = (a: number, b: number) => a + (b - a) * k;
+    const s = { az: mix(s0.az, s1.az), el: mix(s0.el, s1.el), k: mix(s0.k, s1.k), h: mix(s0.h, s1.h) };
     const a = THREE.MathUtils.degToRad(s.az), e = THREE.MathUtils.degToRad(s.el);
     const px = Math.sin(a) * EAST[0] + Math.cos(a) * NORTH[0], py = Math.sin(a) * EAST[1] + Math.cos(a) * NORTH[1];
     const dir = new THREE.Vector3(px * Math.cos(e), Math.sin(e), -py * Math.cos(e));
@@ -413,9 +556,9 @@ export class HouseView {
     this.sun.position.copy(pos);
     this.sun.target.position.copy(c);
     this.sun.target.updateMatrixWorld();
-    this.sun.color.setHex(s.col, THREE.LinearSRGBColorSpace);
+    this.sun.color.copy(_c0.setHex(s0.col, THREE.LinearSRGBColorSpace).lerp(_c1.setHex(s1.col, THREE.LinearSRGBColorSpace), k));
     this.sun.intensity = 0.95 * s.k * LIGHT_K;
-    this.hemi.color.setHex(s.sky, THREE.LinearSRGBColorSpace);
+    this.hemi.color.copy(_c0.setHex(s0.sky, THREE.LinearSRGBColorSpace).lerp(_c1.setHex(s1.sky, THREE.LinearSRGBColorSpace), k));
     this.hemi.groundColor.setHex(0xcdbfa8, THREE.LinearSRGBColorSpace);
     this.hemi.intensity = s.h * LIGHT_K;
     const sc = this.sun.shadow.camera;
@@ -438,6 +581,7 @@ export class HouseView {
         k.renderOrder = on ? 2 : 0;
         const m = k.material as THREE.Material;
         m.transparent = on; m.opacity = on ? 0.3 : 1; m.depthWrite = !on; m.needsUpdate = true;
+        if (k.userData.inkTwin) k.userData.inkTwin.visible = !on;
       }
       for (const g of c.ghosts) g.visible = on;
       this.vis(this.get('Tree_Plane_trunk'), mode !== 2);
@@ -541,8 +685,14 @@ export class HouseView {
     let busy = false;
     if (this.flight) {
       const f = this.flight, k = Math.min(1, (now - f.t0) / f.dur), e = ease(k);
-      this.camera.position.lerpVectors(f.p0, f.p1, e);
-      this.controls.target.lerpVectors(f.t0v, f.t1v, e);
+      if (f.orb) {
+        const { s0, s1 } = f.orb;
+        _sph.set(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + (s1.theta - s0.theta) * e);
+        this.camera.position.setFromSpherical(_sph).add(this.controls.target);
+      } else {
+        this.camera.position.lerpVectors(f.p0, f.p1, e);
+        this.controls.target.lerpVectors(f.t0v, f.t1v, e);
+      }
       if (k >= 1) this.flight = null;
       this.apply(false);
       busy = true;
@@ -579,6 +729,8 @@ export class HouseView {
     const w = this.el.clientWidth, h = this.el.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.renderer.getDrawingBufferSize(this.inkMat.uniforms.res.value);
+    this.inkMat.uniforms.width.value = INK_PX * this.renderer.getPixelRatio();
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 0.8 ? 30 : 26;   // tall phone screens need a wider view to fit the house
     this.camera.updateProjectionMatrix();
@@ -593,6 +745,8 @@ export class HouseView {
     this.ro.disconnect();
     document.removeEventListener('visibilitychange', this.onVisible);
     this.controls.dispose();
+    this.inkMat.dispose();
+    this.house.traverse(o => { if (o.userData.ink) (o as THREE.Mesh).geometry.dispose(); });
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

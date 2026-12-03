@@ -5,6 +5,8 @@ import { DemoStore, type Item, type Store } from './data/store';
 import { confidentSpot, rankSpots, searchItems, searchSpots, splitAdd } from './data/parse';
 
 const MODEL = '/model/manifest.json';
+// The find / add panel is parked while Mimi reworks it (Dec 3): flip to true to bring it back.
+const FIND = false;
 type SpotMeta = { level: Level; indoor: boolean; found: boolean };
 // someone logged in on this device before, or is arriving from a login email
 const SESSION_KEY = 'sb-jjnozkalnmfxsycazcsl-auth-token';
@@ -28,7 +30,6 @@ export default function App() {
   const [itemId, setItemId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const say = (text: string, undo?: () => void) => setToast({ text, undo });
-  const [more, setMore] = useState(false);
   const [curtain, setCurtain] = useState(true);
 
   useEffect(() => store.subscribe(setItems), [store]);
@@ -81,11 +82,14 @@ export default function App() {
     viewRef.current = v;
     if (location.search.includes('debug')) (window as unknown as { house: HouseView }).house = v;
     v.onState = setView;
-    // tapping a spot opens it; tapping empty space closes it (and leaves what you typed alone)
-    v.onSpotClick = id => { setSpotId(id); setItemId(null); if (id) setQuery(''); v.focusSpot(id, false); };
-    v.onSpots = info => setMeta(Object.fromEntries(info.map(i => [i.id, i])));
+    if (FIND) {
+      // tapping a spot opens it; tapping empty space closes it (and leaves what you typed alone)
+      v.onSpotClick = id => { setSpotId(id); setItemId(null); if (id) setQuery(''); v.focusSpot(id, false); };
+      v.onSpots = info => setMeta(Object.fromEntries(info.map(i => [i.id, i])));
+    }
     v.load(MODEL, setProgress)
       .then(() => {
+        if (!FIND) return;
         const info = v.registerSpots(SPOTS);
         setMeta(Object.fromEntries(info.map(i => [i.id, i])));
         const missing = info.filter(i => !i.found).map(i => i.id);
@@ -114,13 +118,6 @@ export default function App() {
   }, []);
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.undo ? 5000 : 2600); return () => clearTimeout(t); }, [toast]);
-  // the ⋯ menu closes when you tap anywhere else
-  useEffect(() => {
-    if (!more) return;
-    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.more, .dots')) setMore(false); };
-    document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
-  }, [more]);
 
   const spots = useMemo(() => SPOTS.filter(s => meta[s.id]?.found !== false), [meta]);
   const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? LEVELS[m.level] : 'Garden'; };
@@ -156,30 +153,48 @@ export default function App() {
   const ready = !!view?.ready;
   useEffect(() => { if (ready) { const t = setTimeout(() => setCurtain(false), 400); return () => clearTimeout(t); } }, [ready]);
 
+  const brand = (
+    <header className="brand">
+      <div>
+        <h1>Where’s my stuff?</h1>
+        <p>A 3D map of our house</p>
+      </div>
+      <div className="who">
+        {email ? (
+          <>
+            <span className="badge home" title={`Logged in as ${email}`}>Home</span>
+            <button className="link" onClick={logout}>Log out</button>
+          </>
+        ) : (
+          <>
+            <span className="badge" title="Visitors see made-up items. Changes vanish when you reload.">Demo</span>
+            <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>
+          </>
+        )}
+      </div>
+    </header>
+  );
+  const credits = (
+    <footer className="credits">
+      <p className="keys">Drag to spin, scroll to zoom. Keys: Page Up/Down floors, Home/End walls, M move{FIND ? ', / search' : ''}.</p>
+      <p>Built to help find my stuff in my house.</p>
+      <p>Made by Mimi, built with Claude.</p>
+    </footer>
+  );
+
   return (
-    <div className={`app${query ? ' typing' : ''}${spot ? ' has-spot' : ''}`}>
+    <div className={`app${FIND ? ' find' : ''}${query ? ' typing' : ''}${spot ? ' has-spot' : ''}`}>
       <div className="stage" ref={stageRef} aria-label="3D view of the house" />
 
-      <section className="panel" aria-label="Find and add things">
-        <header className="brand">
-          <div>
-            <h1>Where’s my stuff?</h1>
-            <p>A 3D map of our house</p>
-          </div>
-          <div className="who">
-            {email ? (
-              <>
-                <span className="badge home" title={`Logged in as ${email}`}>Home</span>
-                <button className="link" onClick={logout}>Log out</button>
-              </>
-            ) : (
-              <>
-                <span className="badge" title="Visitors see made-up items. Changes vanish when you reload.">Demo</span>
-                <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>
-              </>
-            )}
-          </div>
-        </header>
+      {!FIND && (
+        <section className="mini" aria-label="About">
+          {brand}
+          {credits}
+        </section>
+      )}
+
+      {FIND && <section className="panel" aria-label="Find and add things">
+        {brand}
 
         <form className="search" onSubmit={e => { e.preventDefault(); onEnter(); }} role="search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
@@ -247,47 +262,10 @@ export default function App() {
           <Overview spots={spots} items={items} meta={meta} onPick={id => go(id)} />
         )}
 
-        <footer className="credits">
-          <p className="keys">Drag to spin, scroll to zoom. Keys: Page Up/Down floors, Home/End walls, M move, / search.</p>
-          <p>Built to help find my stuff in my house.</p>
-          <p>Made by Mimi, built with Claude.</p>
-        </footer>
-      </section>
+        {credits}
+      </section>}
 
-      {view && (
-        <nav className="bar" aria-label="View">
-          <div className="grp floor" role="group" aria-label="Floor">
-            <button className="seg" aria-label="Floor down" disabled={view.level === 0} onClick={() => v?.setLevel(view.level - 1)}>
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7l6 7 6-7z" /></svg>
-            </button>
-            <span className="lvl" aria-live="polite">{LEVELS[view.level]}</span>
-            <button className="seg" aria-label="Floor up" disabled={view.level === 2} onClick={() => v?.setLevel(view.level + 1)}>
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 13l6-7 6 7z" /></svg>
-            </button>
-          </div>
-          <div className="grp" role="group" aria-label={view.level === 2 ? 'Roof' : 'Walls'}>
-            <span className="cap">{view.level === 2 ? 'Roof' : 'Walls'}</span>
-            {([['up', 'M3 17V4h18v13z', 'Up'], ['cut', 'M3 17V4h7v8h11v5z', 'Cutaway'], ['down', 'M3 17v-4h18v4z', 'Down']] as const).map(([m, d, label]) => (
-              <button key={m} className="seg" aria-pressed={view.walls === m} title={label} aria-label={label} onClick={() => v?.setWalls(m)}>
-                <svg viewBox="0 0 24 20" aria-hidden="true"><path d={d} /></svg><small>{label}</small>
-              </button>
-            ))}
-          </div>
-          <button className="pill move" aria-pressed={view.move} onClick={() => v?.toggleMove()} title="Drag slides the view instead of spinning it (M)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 3h-2v6h6V9l3 3-3 3v-2h-6v6h2l-3 3-3-3h2v-6H5v2l-3-3 3-3v2h6V5H9z" /></svg>
-            <span>Move</span>
-          </button>
-          <div className={`more${more ? ' open' : ''}`}>
-            <button className="pill phone-only" aria-pressed={view.move} onClick={() => v?.toggleMove()}>Move <small>{view.move ? 'drag slides' : 'off'}</small></button>
-            <button className="pill" aria-pressed={view.garden !== 'off'} onClick={() => v?.cycleGarden()}>
-              Garden <small>{{ all: 'all', ground: 'ground only', off: 'off' }[view.garden]}</small>
-            </button>
-            <button className="pill" onClick={() => v?.cycleSun()}>Sun <small>{SUNS[view.sun].label}</small></button>
-            <button className="pill" onClick={() => { v?.resetView(); setMore(false); }}>Reset view</button>
-          </div>
-          <button className="pill dots" aria-expanded={more} aria-label="More view options" onClick={() => setMore(m => !m)}>⋯</button>
-        </nav>
-      )}
+      {view && <Wheel view={view} v={v} />}
 
       {curtain && (
         <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">
@@ -310,6 +288,93 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+// Sims-style control wheel in the bottom-left corner (Mimi's sketch, Dec 3): walls button with a
+// pop-out of wall modes, floor button with up / down, turn + zoom in the middle, extras behind ⋯.
+// Little isometric room: walls up = closed box, cutaway = back walls tall + front walls low, down = all low.
+// Each face is [path, opacity]; the back faces are trimmed where the low front walls sit, so nothing overlaps.
+const FRONT_LOW: [string, number][] = [['M3 14.5L12 19V16.5L3 12z', .7], ['M12 19L21 14.5V12L12 16.5z', 1]];
+const FLOOR: [string, number] = ['M5.5 13.25L12 10l6.5 3.25L12 16.5z', .18];
+const WALL_ICON: Record<'up' | 'cut' | 'down', [string, number][]> = {
+  up: [['M3 5.5L12 1l9 4.5L12 10z', .35], ['M3 14.5L12 19V10L3 5.5z', .7], ['M12 19L21 14.5v-9L12 10z', 1]],
+  cut: [['M3 12l2.5 1.25L12 10V1L3 5.5z', .4], ['M12 10l6.5 3.25L21 12V5.5L12 1z', .55], FLOOR, ...FRONT_LOW],
+  down: [['M3 12l2.5 1.25L12 10V7.5z', .4], ['M12 10l6.5 3.25L21 12L12 7.5z', .55], FLOOR, ...FRONT_LOW],
+};
+const WallIcon = ({ m }: { m: 'up' | 'cut' | 'down' }) => (
+  <svg viewBox="0 0 24 20" aria-hidden="true">{WALL_ICON[m].map(([d, o]) => <path key={d} d={d} opacity={o} />)}</svg>
+);
+const WALL_NAME = { up: 'up', cut: 'cutaway', down: 'down' } as const;
+const sunTime = (x: number) => {
+  const i = Math.min(Math.floor(x), SUNS.length - 2), h = Math.round(SUNS[i].hr + (SUNS[i + 1].hr - SUNS[i].hr) * (x - i));
+  return h === 12 ? '12 pm' : h > 12 ? `${h - 12} pm` : `${h} am`;
+};
+
+function Wheel({ view, v }: { view: ViewState; v: HouseView | null }) {
+  const [open, setOpen] = useState<'walls' | 'more' | null>(null);
+  useEffect(() => {   // a pop-out closes when you tap anywhere else
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.fly, .walls, .wmore')) setOpen(null); };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [open]);
+  const what = view.level === 2 ? 'Roof' : 'Walls';
+  const flip = (w: 'walls' | 'more') => setOpen(o => (o === w ? null : w));
+  return (
+    <nav className="wheel" aria-label="View">
+      <button className="wbtn walls" aria-expanded={open === 'walls'} aria-label={`${what}: ${WALL_NAME[view.walls]}`} title={`${what} (Home / End)`} onClick={() => flip('walls')}>
+        <WallIcon m={view.walls} />
+      </button>
+      {open === 'walls' && (
+        <div className="fly walls-fly" role="group" aria-label={what}>
+          {(['up', 'cut', 'down'] as const).map(m => (
+            <button key={m} className="pill" aria-pressed={view.walls === m} onClick={() => { v?.setWalls(m); setOpen(null); }}>
+              <WallIcon m={m} />{what} {WALL_NAME[m]}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="floors" role="group" aria-label={`Floor: ${LEVELS[view.level]}`} title="Floors (Page Up / Page Down)">
+        <button aria-label="Floor up" disabled={view.level === 2} onClick={() => v?.setLevel(view.level + 1)}>
+          <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 10l7-7 7 7" /></svg>
+        </button>
+        <svg className="house" viewBox="0 0 40 38" aria-hidden="true">
+          <path d="M3 16L20 3l17 13z" className={view.level === 2 ? 'on' : 'shown'} />
+          <rect x="7" y="16" width="26" height="10" className={view.level === 1 ? 'on' : view.level > 1 ? 'shown' : 'off'} />
+          <rect x="7" y="26" width="26" height="10" className={view.level === 0 ? 'on' : 'shown'} />
+        </svg>
+        <span className="sr" aria-live="polite">{LEVELS[view.level]}</span>
+        <button aria-label="Floor down" disabled={view.level === 0} onClick={() => v?.setLevel(view.level - 1)}>
+          <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 2l7 7 7-7" /></svg>
+        </button>
+      </div>
+
+      <div className="pad" role="group" aria-label="Camera">
+        <button className="zin" aria-label="Zoom in" onClick={() => v?.zoom(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
+        <button className="zout" aria-label="Zoom out" onClick={() => v?.zoom(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+        <button className="tl" aria-label="Turn left" onClick={() => v?.turn(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5A8 8 0 1 1 4.5 14" /><path d="M3.5 4v5h5" /></svg></button>
+        <button className="tr" aria-label="Turn right" onClick={() => v?.turn(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6.5A8 8 0 1 0 19.5 14" /><path d="M20.5 4v5h-5" /></svg></button>
+      </div>
+
+      <button className="wbtn wmore" aria-expanded={open === 'more'} aria-label="More view options" onClick={() => flip('more')}>⋯</button>
+      {open === 'more' && (
+        <div className="fly more-fly">
+          <button className="pill" aria-pressed={view.move} onClick={() => v?.toggleMove()} title="Drag slides the view instead of spinning it (M)">
+            Move <small>{view.move ? 'drag slides' : 'drag spins'}</small>
+          </button>
+          <button className="pill" aria-pressed={view.garden !== 'off'} onClick={() => v?.cycleGarden()}>
+            Garden <small>{{ all: 'all', ground: 'ground only', off: 'off' }[view.garden]}</small>
+          </button>
+          <label className="pill sun">
+            Sun
+            <input type="range" min={0} max={SUNS.length - 1} step={0.02} value={view.sun} onChange={e => v?.setSun(Number(e.target.value))} aria-valuetext={sunTime(view.sun)} />
+            <small>{sunTime(view.sun)}</small>
+          </label>
+        </div>
+      )}
+    </nav>
   );
 }
 
