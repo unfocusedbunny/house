@@ -161,8 +161,6 @@ export class HouseView {
     c.minDistance = 10;
     c.maxDistance = 170;
     c.screenSpacePanning = false;   // sliding moves along the ground, like a map
-    this.state.move = !coarse;
-    this.dragMode();
     c.addEventListener('change', () => {
       if (this.state.walls === 'cut') this.apply(false); else this.fadeTrees();
       this.invalidate();
@@ -548,12 +546,12 @@ export class HouseView {
     this.kick();
   }
   toggleMove() { this.state.move = !this.state.move; this.dragMode(); this.emit(); }
-  // What a drag does. Desktop starts Sims-style (Mimi, Dec 3): left drag moves, wheel-press drag turns
-  // (right drag and Shift + drag turn too, for trackpads with no wheel). Phones start with one finger
-  // spinning and two fingers pinching / sliding. The Move pill (M) swaps what a plain drag does.
+  // What a plain drag does: spin + tilt (default, works on a trackpad alone), or slide when Move (M) is on.
+  // Right drag and two fingers always slide; Shift / Cmd + drag does the other one. (Mimi tried Sims-style
+  // left-drag-moves on Dec 3 and went back: without a mouse wheel you couldn't tilt.)
   private dragMode() {
-    const M = THREE.MOUSE, mv = this.state.move;
-    this.controls.mouseButtons = mv ? { LEFT: M.PAN, MIDDLE: M.ROTATE, RIGHT: M.ROTATE } : { LEFT: M.ROTATE, MIDDLE: M.ROTATE, RIGHT: M.PAN };
+    const mv = this.state.move;
+    this.controls.mouseButtons.LEFT = mv ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
     this.controls.touches.ONE = mv ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
   }
 
