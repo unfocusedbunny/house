@@ -36,6 +36,14 @@ export default function App() {
   const [curtain, setCurtain] = useState(true);
   const [help, setHelp] = useState(false);
   const [tour, setTour] = useState(() => !seenTour());
+  useEffect(() => {   // the help card closes on Escape or a tap anywhere else
+    if (!help) return;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.helpcard, .helpbtn')) setHelp(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setHelp(false); };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
+  }, [help]);
   const endTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* private mode: it just shows again next time */ } };
 
   useEffect(() => store.subscribe(setItems), [store]);
@@ -212,12 +220,12 @@ export default function App() {
           <header className="mini">
             <h1>Old Wachthaus</h1>
             {who}
-            <button className="helpbtn" aria-label="Help" aria-expanded={help} onClick={() => setHelp(h => !h)}>
+            <button className="helpbtn" aria-label="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => setHelp(h => !h)}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 9.2a2.9 2.9 0 1 1 4.1 2.6c-.8.4-1.3 1-1.3 1.9v.6" /><circle cx="12" cy="17.6" r=".6" /></svg>
             </button>
           </header>
           {help && (
-            <section className="helpcard" aria-label="Help">
+            <section className="helpcard" id="helpcard" aria-label="Help">
               <p>Built to help find my stuff in my house.</p>
               <p className="keys">Drag to move, drag with the wheel pressed (or Shift + drag) to turn, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows).</p>
               <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
@@ -313,7 +321,7 @@ export default function App() {
         {credits}
       </section>}
 
-      {view && <Wheel view={view} v={v} />}
+      {view && <Wheel view={view} v={v} onUse={tour ? endTour : undefined} />}
 
       {curtain && (
         <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">
@@ -394,7 +402,7 @@ const sunTime = (x: number) => {
   return h === 12 ? '12 pm' : h > 12 ? `${h - 12} pm` : `${h} am`;
 };
 
-function Wheel({ view, v }: { view: ViewState; v: HouseView | null }) {
+function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse?: () => void }) {
   const [open, setOpen] = useState<'walls' | 'more' | null>(null);
   useEffect(() => {   // a pop-out closes when you tap anywhere else
     if (!open) return;
@@ -407,7 +415,7 @@ function Wheel({ view, v }: { view: ViewState; v: HouseView | null }) {
   const what = view.level === 2 ? 'Roof' : 'Walls';
   const flip = (w: 'walls' | 'more') => setOpen(o => (o === w ? null : w));
   return (
-    <nav className="wheel" aria-label="View">
+    <nav className="wheel" aria-label="View" onClickCapture={onUse}>
       <div className="quarter" aria-hidden="true" />
       <button className="kr walls" aria-expanded={open === 'walls'} aria-label={`${what}: ${WALL_NAME[view.walls]}`} title={`${what} (Home / End)`} onClick={() => flip('walls')}>
         <WallIcon m={view.walls} />

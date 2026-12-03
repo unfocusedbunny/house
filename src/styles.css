@@ -34,7 +34,7 @@ svg { flex: none; }
 /* ---------- small parts of the kit ---------- */
 .badge { font: 800 11.5px/1 var(--ui); letter-spacing: .04em; padding: 5px 8px 4px; border-radius: 8px; border: 2px solid var(--ink); background: var(--ochre-soft); color: var(--ink); transform: rotate(-4deg); }
 .badge.home { background: var(--hedge); color: #fff; transform: rotate(3deg); }
-.link { background: none; border: 0; padding: 10px 4px; font: 800 15px/1 var(--ui); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.link { background: none; border: 0; padding: 0 4px; min-height: 44px; display: inline-flex; align-items: center; font: 800 15px/1 var(--ui); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .who { display: flex; align-items: center; gap: 8px; flex: none; }
 .pill { font: 800 15px/1 var(--ui); min-height: 44px; padding: 0 16px 0 14px; border-radius: 22px; border: var(--stroke) solid var(--ink); background: var(--paper); color: var(--ink);
   display: inline-flex; align-items: center; gap: 10px; box-shadow: var(--shadow); white-space: nowrap; transition: transform 90ms, box-shadow 90ms; }
@@ -65,12 +65,13 @@ svg { flex: none; }
 .helpbtn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 .helpbtn circle { fill: currentColor; }
 .helpcard { position: absolute; z-index: 4; top: calc(var(--gap) + var(--st) + 66px); left: calc(var(--gap) + var(--sl)); width: min(360px, calc(100% - 2 * var(--gap)));
-  background: var(--paper); border: var(--stroke) solid var(--ink); border-radius: 16px; box-shadow: var(--shadow); padding: 14px 16px 16px; font-size: 14.5px; }
+  background: var(--paper); border: var(--stroke) solid var(--ink); border-radius: 16px; box-shadow: var(--shadow); padding: 14px 16px 16px; font-size: 14.5px; max-height: calc(100% - 100px - var(--st)); overflow: auto; }
 .helpcard p { margin: 0 0 10px; }
 .helpcard .keys, .helpcard .touch { color: var(--muted); font-size: 13.5px; }
 @media (hover: none) { .helpcard .keys { display: none; } }
 @media (hover: hover) { .helpcard .touch { display: none; } }
-.signed { position: absolute; z-index: 2; right: calc(16px + var(--sr)); bottom: calc(12px + var(--sb)); margin: 0; font: 400 15px/1.6 var(--hand); color: var(--ink); pointer-events: none; }
+.signed { position: absolute; z-index: 2; right: calc(16px + var(--sr)); bottom: calc(12px + var(--sb)); margin: 0; font: 400 15px/1.6 var(--hand); color: var(--ink); pointer-events: none;
+  text-shadow: 0 0 2px var(--paper), 0 0 6px #fbf6ecd0, 0 0 12px #fbf6ec90; }
 .credits .signed { position: static; font-size: 13px; }
 
 /* ---------- quick tour (first visit) ---------- */
@@ -83,11 +84,12 @@ svg { flex: none; }
 .tour li > svg, .tour li > .sun-mark { justify-self: center; }
 .tour .wall-ico { width: 24px; height: 20px; }
 .tour .house { width: 24px; height: 22px; }
-.tour .pill { min-height: 40px; padding: 0 18px; }
+.tour .pill { padding: 0 20px; }
 
 /* ---------- Sims-style control wheel, bottom-left corner ---------- */
-.wheel { position: absolute; z-index: 3; left: var(--sl); bottom: var(--sb); width: 266px; height: 266px; transform-origin: 0 100%; }
-.wheel > * { position: absolute; }
+.wheel { position: absolute; z-index: 3; left: var(--sl); bottom: var(--sb); width: 266px; height: 266px; transform-origin: 0 100%; pointer-events: none; }
+.wheel > * { position: absolute; pointer-events: auto; }
+.wheel > .cap { pointer-events: none; }
 .quarter { left: -3px; bottom: calc(-3px - var(--sb)); width: 269px; height: calc(269px + var(--sb)); border-top-right-radius: 269px 269px; background: var(--paper);
   border: var(--stroke) solid var(--ink); box-shadow: 3px 0 0 var(--ink); }
 .kr { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; padding: 0; background: var(--paper); border: var(--stroke) solid var(--ink);
@@ -196,9 +198,6 @@ svg { flex: none; }
 .spotcard li span { font-weight: 700; }
 .spotcard li.hi { background: var(--ochre-soft); }
 .spotcard select { border: 1.5px solid var(--line); background: var(--solid); border-radius: 10px; padding: 6px 4px; font-size: 14px; max-width: 110px; }
-.x { border: 0; background: none; width: 40px; height: 40px; border-radius: 20px; font-size: 26px; line-height: 1; color: var(--muted); flex: none; }
-.x.small { width: 44px; height: 44px; font-size: 22px; margin-left: 4px; }
-.x:hover { background: #f3efe9; }
 .addhere { display: flex; gap: 8px; margin-top: 4px; }
 .addhere input { flex: 1; border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; background: var(--solid); font-size: 16px; }
 
@@ -223,6 +222,9 @@ svg { flex: none; }
   .mini h1 { flex: 1; font-size: 19px; }
   .helpcard { top: calc(8px + var(--st) + 60px); left: calc(8px + var(--sl)); width: calc(100% - 16px - var(--sl) - var(--sr)); }
   .wheel { transform: scale(.8); }
+  .floors button { position: relative; }
+  .wheel .kr::after, .dial button::after, .floors button::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+  .floors button::after { inset: -6px 0; border-radius: 0; }
   .tour { bottom: calc(232px + var(--sb)); }
   .tour::after { left: 100px; }
   .signed { font-size: 13px; line-height: 1.5; text-align: right; max-width: 110px; right: calc(10px + var(--sr)); }
@@ -240,6 +242,22 @@ svg { flex: none; }
   .overview, .credits { display: none; }
   .spotcard { position: fixed; left: 8px; right: 8px; bottom: calc(8px + var(--sb)); max-height: 48vh; }
   .typing .wheel, .has-spot .wheel { display: none; }
+}
+
+/* ---------- short screens (phone on its side) ---------- */
+@media (max-height: 520px) {
+  .wheel { transform: scale(.7); }
+  .walls-fly { left: 282px; bottom: 120px; }
+  .more-fly { left: 282px; bottom: 6px; }
+  .tour { left: calc(196px + var(--sl)); bottom: calc(10px + var(--sb)); }
+  .tour::after { display: none; }
+  .toast { bottom: auto; top: calc(var(--st) + 68px); }
+}
+/* ---------- very narrow phones ---------- */
+@media (max-width: 359px) {
+  .mini h1 { font-size: 17px; }
+  .mini .badge { display: none; }
+  .signed { font-size: 12px; max-width: 92px; }
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
