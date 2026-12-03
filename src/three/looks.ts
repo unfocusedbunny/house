@@ -29,7 +29,7 @@ export type AppLook = 'ink' | 'blueprint';
 export const LIVE_LOOK: Look = { mode: 'shell', filter: 'ink', width: 1.3, soft: 0, tint: 0, inner: 0.5, ink: '#3e3b38', tidy: false };
 // starting values when you pick a filter (like a game's filter presets); sliders tweak from there
 export const PRESETS: Record<Filter, Omit<Look, 'mode' | 'filter' | 'tidy'>> = {
-  ink: { width: 1.5, soft: 0.1, tint: 0, inner: 0.5, ink: '#3e3b38' },
+  ink: { width: 1.5, soft: 0.1, tint: 0, inner: 0.1, ink: '#3e3b38' },   // inside lines 10 (Mimi, Dec 3)
   blueprint: { width: 1.3, soft: 0.1, tint: 0, inner: 0.85, ink: '#f2f6ff' },
 };
 

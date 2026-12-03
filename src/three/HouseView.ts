@@ -13,6 +13,9 @@ export type Level = 0 | 1 | 2;
 export type ViewState = { level: Level; walls: Walls; garden: GardenMode; sun: number; move: boolean; ready: boolean; look: AppLook };
 export type SpotInfo = { id: string; level: Level; indoor: boolean; found: boolean };
 // a pin you dropped yourself: a point in the house (three's x, y, z) on a floor
+type Mover = { obj: THREE.Object3D; slide: boolean; axis: THREE.Vector3; amount: number; restQ: THREE.Quaternion; restP: THREE.Vector3; t: number; to: 0 | 1 };
+const OPEN_SECS = 0.7;
+
 export type PinDef = { id: string; pos: [number, number, number]; level: Level };
 export type ScreenSpot = { x: number; y: number; on: boolean };
 
@@ -119,6 +122,10 @@ export class HouseView {
   private inWalls: InWall[] = [];
   private spots = new Map<string, Spot>();
   private meshOwner = new Map<THREE.Object3D, string>();   // mesh -> spot id
+  // Doors and drawers that open (model v21): each is its own node with how it moves in its extras.
+  // t goes 0 (closed, as modelled) to 1 (open); tapping one flips where it's heading.
+  private movers = new Map<THREE.Object3D, Mover>();
+  private moving = new Set<Mover>();
   private focus: Spot | null = null;
   private hover: Spot | null = null;
   private pinIds = new Set<string>();
@@ -267,6 +274,7 @@ export class HouseView {
   }
 
   private afterLoad() {
+    this.collectMovers();
     this.names.clear();
     this.house.traverse(o => { if (o.name && !this.names.has(o.name)) this.names.set(o.name, o); });
     this.house.traverse(o => {
@@ -343,7 +351,7 @@ export class HouseView {
       if (!mesh.isMesh || mesh.userData.inked || mesh.userData.ink || mesh.userData.ghost) return;
       mesh.userData.inked = true;
       if (Array.isArray(mesh.material) || (mesh.material as THREE.Material).transparent || !inkNormals(mesh.geometry)) return;
-      if (crown.has(mesh)) { solo.push(mesh); return; }   // tree crowns fade on their own: own twin
+      if (crown.has(mesh) || this.moverOf(mesh)) { solo.push(mesh); return; }   // tree crowns fade, doors swing: own twin
       let root: THREE.Object3D = mesh;
       while (root !== this.house && !t.has(root)) root = root.parent!;
       if (!groups.has(root)) groups.set(root, []);
@@ -740,24 +748,67 @@ export class HouseView {
     return now;
   }
 
+  // ---------- doors and drawers ----------
+  private collectMovers() {
+    this.house.traverse(o => {
+      const u = o.userData as { move?: string; axis?: number[]; dir?: number[]; angle?: number; dist?: number };
+      if (this.movers.has(o) || (u.move !== 'swing' && u.move !== 'slide')) return;
+      const slide = u.move === 'slide', v = slide ? u.dir : u.axis, amt = slide ? u.dist : u.angle;
+      if (!Array.isArray(v) || v.length !== 3 || typeof amt !== 'number') return;
+      this.movers.set(o, {
+        obj: o, slide, axis: new THREE.Vector3(v[0], v[1], v[2]).normalize(),
+        amount: slide ? amt : THREE.MathUtils.degToRad(amt),
+        restQ: o.quaternion.clone(), restP: o.position.clone(), t: 0, to: 0,
+      });
+    });
+  }
+  private moverOf(o: THREE.Object3D): Mover | null {
+    for (let k: THREE.Object3D | null = o; k && k !== this.house; k = k.parent) { const m = this.movers.get(k); if (m) return m; }
+    return null;
+  }
+  private toggle(m: Mover) {
+    m.to = m.to ? 0 : 1;
+    this.moving.add(m);
+    this.kick();
+  }
+  /** Close every door and drawer that's open. */
+  closeAll() {
+    for (const m of this.movers.values()) if (m.to || m.t) { m.to = 0; this.moving.add(m); }
+    if (this.moving.size) this.kick();
+  }
+  private stepMovers(sec: number) {
+    for (const m of this.moving) {
+      const d = sec / OPEN_SECS;
+      m.t = m.to ? Math.min(1, m.t + d) : Math.max(0, m.t - d);
+      const e = m.t * m.t * (3 - 2 * m.t);   // smoothstep, like the model's own viewer
+      if (m.slide) m.obj.position.copy(m.restP).addScaledVector(m.axis, m.amount * e);
+      else m.obj.quaternion.setFromAxisAngle(m.axis, m.amount * e).multiply(m.restQ);
+      if (m.t === m.to) this.moving.delete(m);
+    }
+    this.shadowDirty = true;   // the door's shadow swings with it (a short burst of shadow redraws, only while moving)
+  }
+
   // ---------- picking ----------
-  private pick(ev: PointerEvent): Spot | null {
+  // the first solid thing under the pointer
+  private firstHit(ev: PointerEvent): THREE.Object3D | null {
     const r = this.renderer.domElement.getBoundingClientRect();
     const p = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(p, this.camera);
-    const hits = this.raycaster.intersectObject(this.house, true);
-    for (const h of hits) {
+    for (const h of this.raycaster.intersectObject(this.house, true)) {
       const o = h.object as THREE.Mesh;
       if (!o.isMesh || o.userData.ghost || !this.isShown(o)) continue;
       const m = o.material as THREE.Material;
       if (m.transparent && m.opacity < 0.5) continue;   // see-through glass and faded tree
-      for (let k: THREE.Object3D | null = o; k && k !== this.house; k = k.parent) {
-        const id = this.meshOwner.get(k);
-        if (id) return this.spots.get(id) ?? null;
-      }
-      return null;   // first solid thing isn't a spot
+      return o;
     }
     return null;
+  }
+  private spotOf(o: THREE.Object3D | null): Spot | null {
+    for (let k: THREE.Object3D | null = o; k && k !== this.house; k = k.parent) {
+      const id = this.meshOwner.get(k);
+      if (id) return this.spots.get(id) ?? null;
+    }
+    return null;   // the first solid thing isn't a spot
   }
   // the first solid thing under a tap, as a point on a floor (for "Drop a pin")
   private pickPoint(ev: PointerEvent): PinDef | null {
@@ -787,7 +838,9 @@ export class HouseView {
     const d = this.down; this.down = null;
     if (!d || this.multi || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
     if (this.placing) { this.onPlace?.(this.pickPoint(e)); return; }
-    const s = this.pick(e);
+    const hit = this.firstHit(e), mover = hit && this.moverOf(hit);
+    if (mover) { this.toggle(mover); return; }   // a door or a drawer: open it (or close it), one at a time
+    const s = this.spotOf(hit);
     this.onSpotClick?.(s ? s.id : null);
   };
   private hoverQueued = false;
@@ -795,12 +848,16 @@ export class HouseView {
     if (e.pointerType !== 'mouse' || this.dragging || this.hoverQueued) return;
     if (this.placing) { this.renderer.domElement.style.cursor = 'crosshair'; return; }
     this.hoverQueued = true;
-    requestAnimationFrame(() => { this.hoverQueued = false; this.setHover(this.pick(e)); });
+    requestAnimationFrame(() => {
+      this.hoverQueued = false;
+      const hit = this.firstHit(e);
+      this.setHover(this.spotOf(hit), !!hit && !!this.moverOf(hit));
+    });
   };
-  private setHover(s: Spot | null) {
+  private setHover(s: Spot | null, door = false) {
+    this.renderer.domElement.style.cursor = s || door ? 'pointer' : '';
     if (s === this.hover) return;
     this.hover = s;
-    this.renderer.domElement.style.cursor = s ? 'pointer' : '';
     this.glow();
   }
 
@@ -842,6 +899,7 @@ export class HouseView {
       if (k >= 1) this.lift = null;
       busy = true;
     }
+    if (this.moving.size) { this.stepMovers(sec); busy = true; }
     if (this.controls.update()) busy = true;
     this.keepOnPatch();
     if (busy && this.lastFrame) {
