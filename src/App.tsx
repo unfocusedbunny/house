@@ -227,7 +227,7 @@ export default function App() {
           {help && (
             <section className="helpcard" id="helpcard" aria-label="Help">
               <p>Built to help find my stuff in my house.</p>
-              <p className="keys">Drag to move, drag with the wheel pressed (or Shift + drag) to turn, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows).</p>
+              <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides.</p>
               <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
               <button className="pill" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
             </section>
