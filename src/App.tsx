@@ -249,7 +249,8 @@ export default function App() {
 
         <footer className="credits">
           <p className="keys">Drag to spin, scroll to zoom. Keys: Page Up/Down floors, Home/End walls, M move, / search.</p>
-          <p>Made by Mimi, built with Claude. Inspired by Louise de Sadeleer’s <a href="https://github.com/louisedesadeleer/build-your-own-apartment" target="_blank" rel="noreferrer">build-your-own-apartment</a>.</p>
+          <p>Built to help find my stuff in my house.</p>
+          <p>Made by Mimi, built with Claude.</p>
         </footer>
       </section>
 

@@ -34,8 +34,16 @@ for (const [part, keep] of Object.entries(PARTS)) {
     const name = child.getName();
     if (!known.includes(name)) console.warn(`! "${name}" is not in any part: it goes in "house"`);
     const inPart = keep.includes(name) || (part === 'house' && !known.includes(name));
-    if (!inPart) child.traverse(n => n.dispose());   // drop the whole branch, not just its top
+    if (!inPart) {   // drop the whole branch (collect first: disposing while walking skips siblings)
+      const drop = []; child.traverse(n => drop.push(n)); drop.forEach(n => n.dispose());
+    }
   }
+  // Blender writes texCoord -1 for some textures (shutters, door chevrons); that made prune drop
+  // their UVs and they rendered black. They use the first UV map, so say so.
+  for (const mat of doc.getRoot().listMaterials())
+    for (const ti of [mat.getBaseColorTextureInfo(), mat.getNormalTextureInfo(), mat.getEmissiveTextureInfo(),
+      mat.getOcclusionTextureInfo(), mat.getMetallicRoughnessTextureInfo()])
+      if (ti && ti.getTexCoord() < 0) ti.setTexCoord(0);
   await doc.transform(
     dedup({ keepUniqueNames: true }),
     prune({ keepLeaves: true, keepAttributes: false }),
