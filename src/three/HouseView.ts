@@ -785,7 +785,7 @@ export class HouseView {
       else m.obj.quaternion.setFromAxisAngle(m.axis, m.amount * e).multiply(m.restQ);
       if (m.t === m.to) this.moving.delete(m);
     }
-    if (!this.moving.size) this.shadowDirty = true;   // shadows catch up once everything stands still
+    this.shadowDirty = true;   // the door's shadow swings with it (a short burst of shadow redraws, only while moving)
   }
 
   // ---------- picking ----------
@@ -899,7 +899,7 @@ export class HouseView {
       if (k >= 1) this.lift = null;
       busy = true;
     }
-    if (this.moving.size) { this.stepMovers(sec); busy = true; if (!this.moving.size) this.needsRender = true; }
+    if (this.moving.size) { this.stepMovers(sec); busy = true; }
     if (this.controls.update()) busy = true;
     this.keepOnPatch();
     if (busy && this.lastFrame) {
