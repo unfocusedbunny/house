@@ -42,12 +42,19 @@ type Spot = {
 };
 type Part = { name: string; file: string; bytes: number; wait?: boolean };
 
+// scratch objects reused every frame (no garbage while you spin the house)
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _line = new THREE.Line3();
+const WALLS = (['GF', 'UF'] as const).flatMap(fl => Object.entries(SIDES).map(([side, [nx, nz]]) =>
+  ({ fl, nx, nz, full: `Wall_${fl}_${side}`, stub: `Wall_${fl}_${side}_stub` })));
+const ROOFS = Object.entries(SIDES).map(([side, [nx, nz]]) => ({ name: `Roof_${side}`, nx, nz }));
+
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 export class HouseView {
   readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false };
   onState?: (s: ViewState) => void;
   onSpotClick?: (id: string | null) => void;
+  onSpots?: (info: SpotInfo[]) => void;   // spots found again after a later model part arrived
 
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -76,6 +83,11 @@ export class HouseView {
   private down: { x: number; y: number; t: number } | null = null;
   private offs = new Map<string, THREE.Material>();
   private disposed = false;
+  private pointers = new Set<number>();
+  private multi = false;
+  private spotList: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number } }[] = [];
+  private slow = 0;
+  private lastFrame = 0;
 
   private el: HTMLElement;
 
@@ -126,13 +138,17 @@ export class HouseView {
     dom.addEventListener('pointerup', this.onUp);
     dom.addEventListener('pointermove', this.onMove);
     dom.addEventListener('pointerleave', () => this.setHover(null));
+    dom.addEventListener('pointercancel', e => { this.pointers.delete(e.pointerId); });
+    // phones drop the 3D context when the app is in the background: redraw everything when it comes back
+    dom.addEventListener('webglcontextlost', e => e.preventDefault());
+    dom.addEventListener('webglcontextrestored', () => { this.shadowDirty = true; this.invalidate(); });
     document.addEventListener('visibilitychange', this.onVisible);
   }
 
   // ---------- loading ----------
   async load(manifestUrl: string, onProgress: (frac: number) => void) {
     const base = manifestUrl.replace(/[^/]*$/, '');
-    const manifest: { parts: Part[] } = await (await fetch(manifestUrl, { cache: 'no-cache' })).json();
+    const manifest: { parts: Part[] } = await (await fetch(manifestUrl)).json();
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const first = manifest.parts.filter(p => p.wait !== false);
     const later = manifest.parts.filter(p => p.wait === false);
@@ -141,6 +157,7 @@ export class HouseView {
     const report = () => onProgress(Math.min(0.92, ([...got.values()].reduce((a, b) => a + b, 0) / total) * 0.92));
     // everything the first screen needs downloads side by side
     const bufs = await Promise.all(first.map(p => this.fetchWithProgress(base + p.file, n => { got.set(p.name, n); report(); })));
+    if (this.disposed) return;
     for (const buf of bufs) await this.addPart(loader, buf);
     onProgress(0.97);
     this.afterLoad();
@@ -151,7 +168,12 @@ export class HouseView {
     this.emit();
     // bigger, less important parts (later: the surroundings) come in quietly afterwards
     for (const p of later) {
-      this.fetchWithProgress(base + p.file, () => {}).then(b => this.addPart(loader, b)).then(() => { this.afterLoad(); this.invalidate(); }).catch(e => console.warn(e));
+      this.fetchWithProgress(base + p.file, () => {}).then(b => this.addPart(loader, b)).then(() => {
+        if (this.disposed) return;
+        this.afterLoad();
+        if (this.spotList.length) this.onSpots?.(this.registerSpots(this.spotList));
+        this.invalidate();
+      }).catch(e => console.warn(e));
     }
   }
 
@@ -204,9 +226,9 @@ export class HouseView {
       }
     });
     // big tree crown: goes see-through when it sits between you and the house
-    this.crowns = [];
     this.house.traverse(o => {
-      if (o.name !== 'Tree_Plane_crown') return;
+      if (o.name !== 'Tree_Plane_crown' || o.userData.crown) return;
+      o.userData.crown = true;
       const meshes: THREE.Mesh[] = [];
       o.traverse(k => { if ((k as THREE.Mesh).isMesh && !k.userData.ghost) meshes.push(k as THREE.Mesh); });
       for (const k of meshes) if (!k.userData.ownMat) { k.material = (k.material as THREE.Material).clone(); k.userData.ownMat = true; }
@@ -245,9 +267,11 @@ export class HouseView {
 
   // ---------- spots (findable storage places) ----------
   registerSpots(list: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number } }[]): SpotInfo[] {
-    this.spots.clear(); this.meshOwner.clear();
+    this.spotList = list;
     const out: SpotInfo[] = [];
     for (const s of list) {
+      const have = this.spots.get(s.id);
+      if (have) { out.push({ id: s.id, level: have.level, indoor: have.indoor, found: true }); continue; }
       const obj = this.get(s.object);
       if (!obj) { out.push({ id: s.id, level: 0, indoor: false, found: false }); continue; }
       const box = new THREE.Box3().setFromObject(obj);
@@ -262,7 +286,7 @@ export class HouseView {
         if (/^Wall_(GF|UF)_[NESW]$/.test(p.name)) { wall = { full: p, stub: this.get(p.name + '_stub') }; break; }
       }
       // which side to look from: the room side of the wall it hangs on, else from the middle of the house out
-      let front = new THREE.Vector3();
+      const front = new THREE.Vector3();
       if (s.view?.from) front.set(SIDES[s.view.from][0], 0, SIDES[s.view.from][1]);
       else if (wall && 'n' in wall) front.copy(wall.n).multiplyScalar(Math.sign((centre.x - wall.c.x) * wall.n.x + (centre.z - wall.c.z) * wall.n.z) || 1);
       else if (indoor) front.set(CENTRE.x - centre.x, 0, CENTRE.z - centre.z);
@@ -400,7 +424,7 @@ export class HouseView {
   }
 
   private fadeTrees() {
-    const seg = new THREE.Line3(this.camera.position, this.controls.target), p = new THREE.Vector3();
+    const seg = _line.set(this.camera.position, this.controls.target), p = _a;
     for (const c of this.crowns) {
       const live = c.obj.visible && this.isShown(c.obj) && this.state.garden === 'all';
       // 0 normal, 1 see-through (in the way), 2 whole tree hidden (camera right under it)
@@ -439,19 +463,15 @@ export class HouseView {
     this.vis(this.get('Level_Attic'), attic);
     this.vis(this.get('Roof'), attic && st.walls !== 'down');
     const cam = this.camera.position, tg = this.controls.target;
-    const camDir = new THREE.Vector3().subVectors(cam, tg);
+    const camDir = _b.subVectors(cam, tg);
     // half roof: hide the slopes facing you, keep the back ones (attic stays readable)
-    for (const [side, [nx, nz]] of Object.entries(SIDES)) {
-      this.vis(this.get(`Roof_${side}`), !(attic && st.walls === 'cut' && nx * camDir.x + nz * camDir.z > 0));
-    }
-    for (const fl of ['GF', 'UF']) {
-      for (const [side, [nx, nz]] of Object.entries(SIDES)) {
-        let down = false;
-        if (fl === top && st.walls === 'down') down = true;
-        if (fl === top && st.walls === 'cut') down = nx * camDir.x + nz * camDir.z > 0;
-        this.vis(this.get(`Wall_${fl}_${side}`), !down);
-        this.vis(this.get(`Wall_${fl}_${side}_stub`), down);
-      }
+    for (const r of ROOFS) this.vis(this.get(r.name), !(attic && st.walls === 'cut' && r.nx * camDir.x + r.nz * camDir.z > 0));
+    for (const w of WALLS) {
+      let down = false;
+      if (w.fl === top && st.walls === 'down') down = true;
+      if (w.fl === top && st.walls === 'cut') down = w.nx * camDir.x + w.nz * camDir.z > 0;
+      this.vis(this.get(w.full), !down);
+      this.vis(this.get(w.stub), down);
     }
     // inside walls: Down drops them all; Cutaway drops only the ones between you and what you're looking at
     for (const w of this.inWalls) {
@@ -487,10 +507,16 @@ export class HouseView {
     }
     return null;
   }
-  private onDown = (e: PointerEvent) => { this.down = { x: e.clientX, y: e.clientY, t: performance.now() }; };
+  private onDown = (e: PointerEvent) => {
+    this.pointers.add(e.pointerId);
+    if (this.pointers.size > 1) { this.multi = true; this.down = null; return; }   // pinch / two-finger slide: not a tap
+    this.multi = false;
+    this.down = { x: e.clientX, y: e.clientY, t: performance.now() };
+  };
   private onUp = (e: PointerEvent) => {
+    this.pointers.delete(e.pointerId);
     const d = this.down; this.down = null;
-    if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
+    if (!d || this.multi || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
     const s = this.pick(e);
     this.onSpotClick?.(s ? s.id : null);
   };
@@ -528,6 +554,14 @@ export class HouseView {
       this.pin.rotation.y = now / 900;
       busy = true;
     }
+    if (busy && this.lastFrame) {
+      const dt = now - this.lastFrame;
+      this.slow = dt > 28 && dt < 200 ? this.slow + 1 : Math.max(0, this.slow - 1);
+      if (this.slow > 24 && this.renderer.getPixelRatio() > 1.5) {
+        this.renderer.setPixelRatio(1.5); this.resize(); this.slow = 0;
+      }
+    }
+    this.lastFrame = busy ? now : 0;
     if (busy || this.needsRender) {
       if (this.shadowDirty) { this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false; }
       this.renderer.render(this.scene, this.camera);
@@ -537,8 +571,8 @@ export class HouseView {
   };
 
   private keepOnPatch() {   // keep the view on the garden patch, so you can't slide the house off into nowhere
-    const t = this.controls.target, c = t.clone().clamp(TMIN, TMAX);
-    if (!c.equals(t)) { this.camera.position.add(c.clone().sub(t)); t.copy(c); }
+    const t = this.controls.target, c = _a.copy(t).clamp(TMIN, TMAX);
+    if (!c.equals(t)) { this.camera.position.add(_b.copy(c).sub(t)); t.copy(c); }
   }
 
   private resize() {
@@ -551,7 +585,7 @@ export class HouseView {
     this.invalidate();
   }
 
-  private onVisible = () => { if (!document.hidden) this.invalidate(); };
+  private onVisible = () => { if (!document.hidden) { this.shadowDirty = true; this.invalidate(); } };
 
   dispose() {
     this.disposed = true;

@@ -76,7 +76,7 @@ svg { flex: none; }
 .spotcard li.hi { background: var(--ochre-soft); }
 .spotcard select { border: 1.5px solid var(--line); background: var(--solid); border-radius: 10px; padding: 6px 4px; font-size: 14px; max-width: 110px; }
 .x { border: 0; background: none; width: 40px; height: 40px; border-radius: 20px; font-size: 26px; line-height: 1; color: var(--muted); flex: none; }
-.x.small { width: 36px; height: 36px; font-size: 22px; }
+.x.small { width: 44px; height: 44px; font-size: 22px; margin-left: 4px; }
 .x:hover { background: #f3efe9; }
 .addhere { display: flex; gap: 8px; margin-top: 4px; }
 .addhere input { flex: 1; border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; background: var(--solid); font-size: 16px; }
@@ -118,6 +118,7 @@ svg { flex: none; }
 .track { width: min(280px, 70vw); height: 16px; border: 2px solid var(--ochre-ink); border-radius: 10px; background: var(--solid); overflow: hidden; box-shadow: 0 2px 0 var(--ochre-ink); }
 .fill { height: 100%; background: var(--ochre); transform-origin: left; transition: transform .25s ease-out; }
 
+.undo { margin-left: 12px; background: none; border: 0; color: var(--ochre); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; padding: 6px 2px; }
 .toast { position: absolute; z-index: 9; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 14px; font-weight: 700; font-size: 15px; max-width: calc(100% - 32px); text-align: center; animation: pop .2s ease-out; }
 @keyframes pop { from { opacity: 0; transform: translate(-50%, 6px); } }
 

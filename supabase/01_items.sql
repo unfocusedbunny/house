@@ -8,14 +8,15 @@ create table if not exists public.items (
   updated_by uuid default auth.uid()
 );
 
--- Locked: only logged-in people (you + Miguel) can see or change anything.
+-- Locked: only logged-in people can see or change anything (02_members.sql narrows it to the two of you).
 alter table public.items enable row level security;
 revoke all on table public.items from anon;
 grant select, insert, update, delete on table public.items to authenticated;
+drop policy if exists "logged in can read" on public.items;
 create policy "logged in can read" on public.items for select to authenticated using (true);
 create policy "logged in can add" on public.items for insert to authenticated with check (true);
 create policy "logged in can change" on public.items for update to authenticated using (true) with check (true);
 create policy "logged in can remove" on public.items for delete to authenticated using (true);
 
 -- Phone and laptop update each other live.
-alter publication supabase_realtime add table public.items;
+do $$ begin alter publication supabase_realtime add table public.items; exception when duplicate_object then null; end $$;

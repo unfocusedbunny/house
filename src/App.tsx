@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HouseView, LEVELS, SUNS, type Level, type ViewState } from './three/HouseView';
 import { SPOTS, spotById, type SpotDef } from './data/spots';
 import { DemoStore, type Item, type Store } from './data/store';
@@ -26,48 +26,64 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [spotId, setSpotId] = useState<string | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  const say = (text: string, undo?: () => void) => setToast({ text, undo });
   const [more, setMore] = useState(false);
   const [curtain, setCurtain] = useState(true);
 
   useEffect(() => store.subscribe(setItems), [store]);
 
-  // switch to the real list when someone is logged in (the login code only downloads then)
-  useEffect(() => {
-    if (!hasSession()) return;
-    let stop: (() => void) | undefined;
-    loadSupa().then(async m => {
-      const go = async () => {
-        const who = await m.currentEmail();
-        if (!who) return;
-        const real = await new m.SupaStore().start();
-        stop = () => real.stop();
-        setEmail(who); setStore(real); setSpotId(null); setItemId(null);
-        if (location.hash) history.replaceState(null, '', location.pathname);
-      };
-      const { data } = m.supa().auth.onAuthStateChange(ev => { if (ev === 'SIGNED_IN') go().catch(e => setToast(String(e.message || e))); });
-      const prev = stop; stop = () => { data.subscription.unsubscribe(); prev?.(); };
-      await go();
-    }).catch(e => setToast('Login trouble: ' + (e.message || e)));
-    return () => stop?.();
+  // ---------- login: the real list replaces the demo while someone is logged in ----------
+  const real = useRef<{ store: Store & { stop(): void }; userId: string } | null>(null);
+  const authOn = useRef(false);
+  const toDemo = useCallback(() => {
+    real.current?.store.stop(); real.current = null;
+    setEmail(null); setStore(new DemoStore()); setSpotId(null); setItemId(null);
+    viewRef.current?.focusSpot(null);
   }, []);
+  const startAuth = useCallback(async () => {
+    if (authOn.current) return;
+    authOn.current = true;
+    const m = await loadSupa();
+    const hash = new URLSearchParams(location.hash.slice(1));
+    if (hash.get('error_description')) {   // an old or refused login link
+      say('Login link didn’t work: ' + hash.get('error_description'));
+      history.replaceState(null, '', location.pathname);
+    }
+    const apply = async (session: { user: { id: string; email?: string } } | null) => {
+      if (!session) { if (real.current) toDemo(); return; }
+      if (real.current?.userId === session.user.id) return;   // already showing their list
+      real.current?.store.stop();
+      const st = new m.SupaStore();
+      real.current = { store: st, userId: session.user.id };
+      await st.start();
+      if (real.current?.store !== st) return;   // replaced while loading
+      setEmail(session.user.email ?? 'you'); setStore(st); setSpotId(null); setItemId(null); setLoginOpen(false);
+      if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
+    };
+    // fires once with the current session, then on log in / log out (also from other tabs)
+    m.supa().auth.onAuthStateChange((_ev, session) => {
+      setTimeout(() => apply(session).catch(e => say('Login trouble: ' + (e.message || e))), 0);
+    });
+  }, [toDemo]);
+  useEffect(() => { if (hasSession()) startAuth().catch(e => say('Login trouble: ' + (e.message || e))); }, [startAuth]);
 
   const logout = async () => {
     const m = await loadSupa();
-    await m.logOut();
-    (store as { stop?: () => void }).stop?.();
-    setEmail(null); setStore(new DemoStore()); setSpotId(null); setItemId(null);
-    viewRef.current?.focusSpot(null);
-    setToast('Logged out');
+    await m.logOut().catch(() => {});
+    toDemo();
+    say('Logged out');
   };
-  const safely = (p: Promise<unknown>) => p.catch(e => setToast(String(e.message || e)));
+  const safely = (p: Promise<unknown>) => p.catch(e => say(String(e.message || e)));
 
   useEffect(() => {
     const v = new HouseView(stageRef.current!);
     viewRef.current = v;
     if (location.search.includes('debug')) (window as unknown as { house: HouseView }).house = v;
     v.onState = setView;
-    v.onSpotClick = id => { setSpotId(id); setItemId(null); setQuery(''); if (id) v.focusSpot(id, false); else v.focusSpot(null); };
+    // tapping a spot opens it; tapping empty space closes it (and leaves what you typed alone)
+    v.onSpotClick = id => { setSpotId(id); setItemId(null); if (id) setQuery(''); v.focusSpot(id, false); };
+    v.onSpots = info => setMeta(Object.fromEntries(info.map(i => [i.id, i])));
     v.load(MODEL, setProgress)
       .then(() => {
         const info = v.registerSpots(SPOTS);
@@ -97,7 +113,14 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.undo ? 5000 : 2600); return () => clearTimeout(t); }, [toast]);
+  // the ⋯ menu closes when you tap anywhere else
+  useEffect(() => {
+    if (!more) return;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.more, .dots')) setMore(false); };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [more]);
 
   const spots = useMemo(() => SPOTS.filter(s => meta[s.id]?.found !== false), [meta]);
   const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? LEVELS[m.level] : 'Garden'; };
@@ -110,9 +133,9 @@ export default function App() {
   const add = async (name: string, sid: string) => {
     try {
       const it = await store.add(name, sid);
-      setToast(`Added “${name}” to ${spotById.get(sid)!.label}`);
+      say(`Added “${name}” to ${spotById.get(sid)!.label}`);
       go(sid, it.id);
-    } catch (e) { setToast(String((e as Error).message || e)); }
+    } catch (e) { say(String((e as Error).message || e)); }
   };
 
   // what the box means right now: adding ("thing → place") or searching
@@ -214,8 +237,11 @@ export default function App() {
             spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} spots={spots}
             onClose={() => { setSpotId(null); setItemId(null); v?.focusSpot(null); }}
             onAdd={name => add(name, spot.id)}
-            onMove={(id, to) => { safely(store.move(id, to)); setToast(`Moved to ${spotById.get(to)!.label}`); go(to, id); }}
-            onRemove={id => safely(store.remove(id))}
+            onMove={(id, to) => { store.move(id, to).then(() => { say(`Moved to ${spotById.get(to)!.label}`); go(to, id); }, e => say(String(e.message || e))); }}
+            onRemove={id => {
+              const it = items.find(i => i.id === id);
+              safely(store.remove(id).then(() => it && say(`Removed “${it.name}”`, () => { safely(store.add(it.name, it.spotId)); setToast(null); })));
+            }}
           />
         ) : (
           <Overview spots={spots} items={items} meta={meta} onPick={id => go(id)} />
@@ -263,31 +289,36 @@ export default function App() {
       )}
 
       {curtain && (
-        <div className={`loading${ready ? ' done' : ''}`} role="status" aria-live="polite">
+        <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">
           <h2>Where’s my stuff?</h2>
           {loadError ? <p>{loadError}</p> : (
             <>
               <div className="track" aria-hidden="true"><div className="fill" style={{ transform: `scaleX(${progress})` }} /></div>
-              <p>Loading the house… {Math.round(progress * 100)}%</p>
+              <p aria-hidden="true">Loading the house… {Math.round(progress * 100)}%</p>
             </>
           )}
         </div>
       )}
 
-      {loginOpen && <Login onClose={() => setLoginOpen(false)} />}
+      {loginOpen && <Login onClose={() => setLoginOpen(false)} onSent={() => { startAuth().catch(() => {}); }} />}
 
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status">
+          {toast.text}
+          {toast.undo && <button className="undo" onClick={toast.undo}>Undo</button>}
+        </div>
+      )}
     </div>
   );
 }
 
-function Login(p: { onClose: () => void }) {
+function Login(p: { onClose: () => void; onSent: () => void }) {
   const [mail, setMail] = useState('');
   const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [err, setErr] = useState('');
   const send = async () => {
     setState('sending'); setErr('');
-    try { const m = await loadSupa(); await m.sendLoginLink(mail.trim()); setState('sent'); }
+    try { const m = await loadSupa(); await m.sendLoginLink(mail.trim()); setState('sent'); p.onSent(); }
     catch (e) { setErr(String((e as Error).message || e)); setState('idle'); }
   };
   return (
@@ -295,7 +326,7 @@ function Login(p: { onClose: () => void }) {
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
         <div className="head"><h2 id="login-title">Log in</h2><button className="x" aria-label="Close" onClick={p.onClose}>×</button></div>
         {state === 'sent' ? (
-          <p>Check your email: we sent a login link to <b>{mail}</b>. Open it on this device.</p>
+          <p>If <b>{mail}</b> is invited, a login link is on its way. Open it on this device; this page logs in by itself.</p>
         ) : (
           <form onSubmit={e => { e.preventDefault(); if (mail.includes('@')) send(); }}>
             <p className="hint">For people who live here. We email you a link, no password.</p>

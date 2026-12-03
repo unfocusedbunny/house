@@ -1,10 +1,10 @@
-// One-line add: "winter boots → shoe rack" (also ->, >, :, " in ", " into ", " at ").
-// Plain word matching, no AI.
+// One-line add: "winter boots → shoe rack" (also ->, =>, > or :). Plain word matching, no AI.
+// Words like "in" or "at" don't count, so a search like "boots in shoe rack" never adds anything by accident.
 import type { SpotDef } from './spots';
 import type { Item } from './store';
 import type { Level } from '../three/HouseView';
 
-const SEP = /\s*(?:→|->|=>|>|:)\s*|\s+(?:in|into|at)\s+/gi;
+const SEP = /\s*(?:→|->|=>|>|:)\s*/g;
 const STOP = new Set(['the', 'my', 'a', 'an', 'our', 'of', 'to', 'on']);
 const FLOOR_WORDS: Record<string, Level> = { upstairs: 1, up: 1, downstairs: 0, ground: 0, down: 0, attic: 2, loft: 2 };
 
