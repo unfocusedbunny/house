@@ -19,8 +19,8 @@ export type Look = {
   inner: number;   // screen only: 0 outlines only .. 1 also lines where surfaces fold (wall meets floor)
   ink: string;     // ink colour
   tidy: boolean;   // shell only: drop the line along the floor seam (the screen lines never draw it)
-  light?: 0 | 1 | 2; // screen only, to save time on phones: 1 = no smoothing of the hidden picture (MSAA),
-                     // 2 = that + one ring of neighbours instead of two when finding the lines
+  light?: boolean; // screen only: skip the smoothing (MSAA) of the hidden picture. The default on phones:
+                   // Mimi's iPhone, Dec 3: Ink 14.2 ms/frame, light 11.4 (no lines 10.4), and it looks the same
 };
 
 // the looks the app's Look button flips between (Mimi, Dec 3: lines drawn over the picture, Ink everyday)
@@ -33,7 +33,9 @@ export const PRESETS: Record<Filter, Omit<Look, 'mode' | 'filter' | 'tidy'>> = {
   blueprint: { width: 1.3, soft: 0.1, tint: 0, inner: 0.85, ink: '#f2f6ff' },
 };
 
-export const appLook = (f: AppLook): Look => ({ mode: 'screen', filter: f, tidy: false, ...PRESETS[f] });
+// touch screens = phones and tablets
+export const COARSE = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+export const appLook = (f: AppLook): Look => ({ mode: 'screen', filter: f, tidy: false, ...PRESETS[f], light: COARSE });
 
 // ---------- shell lines ----------
 // uniforms shared by every shell material (one per depth-offset group), so one slider moves them all
@@ -120,7 +122,6 @@ const screenFrag = /* glsl */`
   uniform float width, soft, tint, inner;
   uniform vec3 ink;
   uniform int look;
-  uniform bool oneRing;
   varying vec2 vUv;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -189,8 +190,7 @@ const screenFrag = /* glsl */`
     vec2 nb = uv;
     // two rings (solid core + half-strength rim) keep the lines smooth; soft adds a wider faint ring
     vec2 e2;
-    if (oneRing) e2 = ring(uv, iP, width, best, nb);   // half the depth reads, a little harder edge
-    else if (soft < 0.2) e2 = (ring(uv, iP, width * 0.75, best, nb) + ring(uv, iP, width * 1.25, best, nb)) * 0.5;
+    if (soft < 0.2) e2 = (ring(uv, iP, width * 0.75, best, nb) + ring(uv, iP, width * 1.25, best, nb)) * 0.5;
     else e2 = (ring(uv, iP, width * 0.5, best, nb) + ring(uv, iP, width, best, nb) + ring(uv, iP, width * 1.6, best, nb) * soft) / (2.0 + soft);
     float foldW = pow(inner, 0.5) * 0.9;                // inside lines a touch lighter than outlines
     bool outline = e2.x >= e2.y * foldW;
@@ -241,9 +241,8 @@ export class ScreenLines {
   constructor() {
     // 8-bit sRGB: smooth enough for the eye, half the memory of half-float, and every phone can draw into it.
     // Phones get 2x smoothing instead of 4x to save memory (the canvas already holds its own copy).
-    // 'light' looks switch the smoothing off (see set).
-    const coarse = window.matchMedia('(pointer: coarse)').matches;
-    this.samples = coarse ? 2 : 4;
+    // 'light' looks switch the smoothing off (see set), which is what phones use.
+    this.samples = COARSE ? 2 : 4;
     this.rt = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, samples: this.samples,
       depthTexture: new THREE.DepthTexture(1, 1),
@@ -254,7 +253,7 @@ export class ScreenLines {
         px: { value: new THREE.Vector2(1, 1) }, projInv: { value: new THREE.Matrix4() }, viewInv: { value: new THREE.Matrix4() },
         near: { value: 0.5 }, far: { value: 400 }, pxAngle: { value: 0.001 },
         width: { value: 1.4 }, soft: { value: 0 }, tint: { value: 0 }, inner: { value: 0.5 },
-        ink: { value: new THREE.Color(0x3e3b38) }, look: { value: 0 }, oneRing: { value: false },
+        ink: { value: new THREE.Color(0x3e3b38) }, look: { value: 0 },
       },
       vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: screenFrag,
@@ -274,7 +273,6 @@ export class ScreenLines {
     u.soft.value = look.soft; u.tint.value = look.tint; u.inner.value = look.inner;
     u.ink.value.set(look.ink);
     u.look.value = FILTER_ID[look.filter];
-    u.oneRing.value = (look.light ?? 0) >= 2;
     const n = look.light ? 0 : this.samples;
     if (this.rt.samples !== n) { this.rt.samples = n; this.rt.dispose(); }   // rebuilt on the next frame
   }
