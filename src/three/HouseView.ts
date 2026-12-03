@@ -12,6 +12,9 @@ export type GardenMode = 'all' | 'ground' | 'off';
 export type Level = 0 | 1 | 2;
 export type ViewState = { level: Level; walls: Walls; garden: GardenMode; sun: number; move: boolean; ready: boolean; look: AppLook };
 export type SpotInfo = { id: string; level: Level; indoor: boolean; found: boolean };
+// a pin you dropped yourself: a point in the house (three's x, y, z) on a floor
+export type PinDef = { id: string; pos: [number, number, number]; level: Level };
+export type ScreenSpot = { x: number; y: number; on: boolean };
 
 export const LEVELS = ['Ground', 'Upstairs', 'Attic'] as const;
 
@@ -51,7 +54,7 @@ const LIGHT_K = Math.PI;
 type Crown = { obj: THREE.Object3D; meshes: THREE.Mesh[]; ghosts: THREE.Mesh[]; sphere: THREE.Sphere; faded: number };
 type InWall = { fl: string; full: THREE.Object3D; stub?: THREE.Object3D; c: THREE.Vector3; n: THREE.Vector3 };
 type Spot = {
-  id: string; obj: THREE.Object3D; box: THREE.Box3; centre: THREE.Vector3; level: Level; indoor: boolean;
+  id: string; obj?: THREE.Object3D; box: THREE.Box3; centre: THREE.Vector3; mark: THREE.Vector3; level: Level; indoor: boolean;
   wall?: InWall | { full: THREE.Object3D; stub?: THREE.Object3D }; front: THREE.Vector3; mats: THREE.MeshStandardMaterial[]; el?: number;
 };
 type Part = { name: string; file: string; bytes: number; wait?: boolean };
@@ -98,6 +101,11 @@ export class HouseView {
   onState?: (s: ViewState) => void;
   onSpotClick?: (id: string | null) => void;
   onSpots?: (info: SpotInfo[]) => void;   // spots found again after a later model part arrived
+  onFrame?: () => void;   // after each drawn frame (the dots on the spots follow the house)
+  onPlace?: (p: PinDef | null) => void;   // "Drop a pin": where you tapped (null: nothing solid there)
+  placing = false;
+  // how much of the screen the find card covers (px), so a found spot lands in the part you can still see
+  insets = { right: 0, bottom: 0 };
 
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -113,9 +121,7 @@ export class HouseView {
   private meshOwner = new Map<THREE.Object3D, string>();   // mesh -> spot id
   private focus: Spot | null = null;
   private hover: Spot | null = null;
-  private pin: THREE.Group;
-  private pinBase = new THREE.Vector3();
-  private pinUntil = 0;
+  private pinIds = new Set<string>();
   private flight: { t0: number; dur: number; p0: THREE.Vector3; p1: THREE.Vector3; t0v: THREE.Vector3; t1v: THREE.Vector3;
     orb?: { s0: THREE.Spherical; s1: THREE.Spherical } } | null = null;   // orb: swing round the target (turn / zoom buttons)
   private frame = 0;
@@ -181,9 +187,6 @@ export class HouseView {
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.045;
     this.scene.add(this.sun, this.sun.target, this.house);
-
-    this.pin = this.makePin();
-    this.scene.add(this.pin);
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(el);
@@ -440,7 +443,8 @@ export class HouseView {
         });
         mesh.material = Array.isArray(mesh.material) ? own : own[0];
       });
-      this.spots.set(s.id, { id: s.id, obj, box, centre, level, indoor, wall, front, mats, el: s.view?.el });
+      const mark = new THREE.Vector3(centre.x, box.max.y, centre.z);   // the dot sits on top of it
+      this.spots.set(s.id, { id: s.id, obj, box, centre, mark, level, indoor, wall, front, mats, el: s.view?.el });
       out.push({ id: s.id, level, indoor, found: true });
     }
     return out;
@@ -450,23 +454,25 @@ export class HouseView {
     const s = id ? this.spots.get(id) ?? null : null;
     this.focus = s;
     this.glow();
-    if (!s) { this.pin.visible = false; this.apply(); this.invalidate(); return; }
+    if (!s) { this.apply(); this.invalidate(); return; }
     // indoors: show its floor with the walls cut away; in the attic, take the roof off so the eaves are clear
     if (s.indoor) { this.state.level = s.level; this.state.walls = s.level === 2 ? 'down' : 'cut'; }
-    this.pinBase.set(s.centre.x, s.box.max.y + 0.45, s.centre.z);
-    this.pin.position.copy(this.pinBase);
-    this.pin.visible = true;
-    this.pinUntil = performance.now() + 2600;
     if (fly) {
       const el = THREE.MathUtils.degToRad(s.el ?? (s.indoor ? 50 : 34));
       const tall = this.camera.aspect < 0.8 ? 1.35 : 1;   // phones: step back a bit to keep the room around it
       const dist = Math.max(18, s.box.getSize(new THREE.Vector3()).length() * 3) * tall;
       const dir = new THREE.Vector3(s.front.x * Math.cos(el), Math.sin(el), s.front.z * Math.cos(el));
-      this.flight = {
-        t0: performance.now(), dur: 950,
-        p0: this.camera.position.clone(), t0v: this.controls.target.clone(),
-        t1v: s.centre.clone(), p1: s.centre.clone().addScaledVector(dir, dist),
-      };
+      const t1v = s.centre.clone(), p1 = s.centre.clone().addScaledVector(dir, dist);
+      // the find card covers part of the screen: slide the view so the spot sits in the middle of what's left
+      const { right, bottom } = this.insets;
+      if (right || bottom) {
+        const mpp = (2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / (this.el.clientHeight || 1);   // metres per pixel there
+        const side = new THREE.Vector3().crossVectors(_a.copy(dir).negate(), _b.set(0, 1, 0)).normalize();
+        const up = new THREE.Vector3().crossVectors(side, _a.copy(dir).negate()).normalize();
+        const off = side.multiplyScalar((right / 2) * mpp).addScaledVector(up, -(bottom / 2) * mpp);
+        t1v.add(off); p1.add(off);
+      }
+      this.flight = { t0: performance.now(), dur: 950, p0: this.camera.position.clone(), t0v: this.controls.target.clone(), t1v, p1 };
     }
     this.apply();
     this.emit();
@@ -485,21 +491,39 @@ export class HouseView {
     this.invalidate();
   }
 
-  private makePin() {
-    // a plain map pin: ochre ball on a point, with an ink outline like the house's edges
-    const g = new THREE.Group();
-    const fill = new THREE.MeshBasicMaterial({ color: 0xd8a03a, depthTest: false });
-    const ink = new THREE.MeshBasicMaterial({ color: 0x3e3b38, side: THREE.BackSide, depthTest: false });
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), fill);
-    const headO = new THREE.Mesh(new THREE.SphereGeometry(0.21, 20, 14), ink);
-    const point = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 16), fill);
-    point.rotation.x = Math.PI; point.position.y = -0.2;
-    const pointO = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.42, 16), ink);
-    pointO.rotation.x = Math.PI; pointO.position.y = -0.21;
-    for (const [m, o] of [[headO, 10], [pointO, 10], [head, 11], [point, 11]] as const) { m.renderOrder = o; g.add(m); }
-    g.position.y = 0.4;
-    g.visible = false;
-    return g;
+  // Pins you dropped yourself: spots with no furniture, just a point. Replaces the last list.
+  setPins(list: PinDef[]): SpotInfo[] {
+    for (const id of this.pinIds) this.spots.delete(id);
+    this.pinIds.clear();
+    for (const p of list) {
+      const centre = new THREE.Vector3(...p.pos);
+      const indoor = centre.x > FOOT.x0 && centre.x < FOOT.x1 && centre.z > FOOT.z0 && centre.z < FOOT.z1;
+      const front = indoor ? new THREE.Vector3(CENTRE.x - centre.x, 0, CENTRE.z - centre.z) : new THREE.Vector3(centre.x - CENTRE.x, 0, centre.z - CENTRE.z);
+      if (front.lengthSq() < 0.01) front.set(-1, 0, 1);
+      front.normalize();
+      const box = new THREE.Box3().setFromCenterAndSize(centre, new THREE.Vector3(0.6, 0.6, 0.6));
+      this.spots.set(p.id, { id: p.id, box, centre, mark: centre.clone(), level: p.level, indoor, front, mats: [] });
+      this.pinIds.add(p.id);
+    }
+    if (this.focus && !this.spots.has(this.focus.id)) this.focus = null;
+    this.invalidate();
+    return list.map(p => { const s = this.spots.get(p.id)!; return { id: p.id, level: s.level, indoor: s.indoor, found: true }; });
+  }
+
+  // Where each spot's dot goes on screen. A dot shows when you can see that floor with its walls open
+  // (indoors), or the garden is on (outside), and it's in front of the camera.
+  screenSpots(out = new Map<string, ScreenSpot>()) {
+    const w = this.el.clientWidth, h = this.el.clientHeight, st = this.state;
+    for (const s of this.spots.values()) {
+      let on = s.indoor ? s.level === st.level && st.walls !== 'up' : st.garden !== 'off';
+      if (on && s.obj && !this.isShown(s.obj)) on = false;
+      _a.copy(s.mark).project(this.camera);
+      if (_a.z > 1) on = false;
+      const o = out.get(s.id);
+      const x = (_a.x + 1) / 2 * w, y = (1 - _a.y) / 2 * h;
+      if (o) { o.x = x; o.y = y; o.on = on; } else out.set(s.id, { x, y, on });
+    }
+    return out;
   }
 
   // ---------- Sims-style controls ----------
@@ -694,6 +718,23 @@ export class HouseView {
     }
     return null;
   }
+  // the first solid thing under a tap, as a point on a floor (for "Drop a pin")
+  private pickPoint(ev: PointerEvent): PinDef | null {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const p = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(p, this.camera);
+    for (const h of this.raycaster.intersectObject(this.house, true)) {
+      const o = h.object as THREE.Mesh;
+      if (!o.isMesh || o.userData.ghost || o.userData.ink || !this.isShown(o)) continue;
+      const m = o.material as THREE.Material;
+      if (m.transparent && m.opacity < 0.5) continue;
+      const q = h.point, indoor = q.x > FOOT.x0 && q.x < FOOT.x1 && q.z > FOOT.z0 && q.z < FOOT.z1;
+      const byY: Level = q.y < 2.6 ? 0 : q.y < 5.6 ? 1 : 2;
+      const level = indoor ? (Math.min(byY, this.state.level) as Level) : 0;
+      return { id: '', pos: [+q.x.toFixed(3), +(q.y + 0.05).toFixed(3), +q.z.toFixed(3)], level };
+    }
+    return null;
+  }
   private onDown = (e: PointerEvent) => {
     this.pointers.add(e.pointerId);
     if (this.pointers.size > 1) { this.multi = true; this.down = null; return; }   // pinch / two-finger slide: not a tap
@@ -704,12 +745,14 @@ export class HouseView {
     this.pointers.delete(e.pointerId);
     const d = this.down; this.down = null;
     if (!d || this.multi || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
+    if (this.placing) { this.onPlace?.(this.pickPoint(e)); return; }
     const s = this.pick(e);
     this.onSpotClick?.(s ? s.id : null);
   };
   private hoverQueued = false;
   private onMove = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse' || this.dragging || this.hoverQueued) return;
+    if (this.placing) { this.renderer.domElement.style.cursor = 'crosshair'; return; }
     this.hoverQueued = true;
     requestAnimationFrame(() => { this.hoverQueued = false; this.setHover(this.pick(e)); });
   };
@@ -760,11 +803,6 @@ export class HouseView {
     }
     if (this.controls.update()) busy = true;
     this.keepOnPatch();
-    if (this.pin.visible && now < this.pinUntil) {
-      this.pin.position.y = this.pinBase.y + Math.abs(Math.sin((now / 1000) * 3.2)) * 0.16;
-      this.pin.rotation.y = now / 900;
-      busy = true;
-    }
     if (busy && this.lastFrame) {
       const dt = now - this.lastFrame;
       this.slow = dt > 28 && dt < 200 ? this.slow + 1 : Math.max(0, this.slow - 1);
@@ -778,6 +816,7 @@ export class HouseView {
       if (this.shadowDirty) { this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false; }
       this.draw();
       this.needsRender = false;
+      this.onFrame?.();
     }
     if (busy || this.dragging) this.kick();
   };
