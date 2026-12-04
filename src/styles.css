@@ -88,6 +88,18 @@ svg { flex: none; }
 @media (hover: none) { .helpcard .keys { display: none; } }
 @media (hover: hover) { .helpcard .touch { display: none; } }
 .signed { position: absolute; z-index: 2; right: calc(16px + var(--sr)); bottom: calc(12px + var(--sb)); margin: 0; font: 400 15px/1.6 var(--hand); color: var(--ink); pointer-events: none; }
+/* the castle estate: a castle sticker with its name under it, bottom right over the credit (no pill: Mimi) */
+.estate-btn { position: absolute; z-index: 3; right: calc(10px + var(--sr)); bottom: calc(46px + var(--sb)); display: flex; flex-direction: column;
+  align-items: center; gap: 2px; min-width: 64px; padding: 4px 6px; border: 0; background: none; color: var(--ink); }
+.estate-btn svg { width: 62px; height: 57px; overflow: visible; filter: drop-shadow(0 var(--lift) 0 var(--ink)); transition: transform 90ms, filter 90ms; }
+.estate-btn .body { fill: var(--paper); stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+.estate-btn .load { fill: var(--ochre); }
+.estate-btn .line { fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.estate-btn .lbl { font: 800 13.5px/1.2 var(--ui); white-space: nowrap; text-shadow: 0 0 2px #fff, 0 0 4px #fff, 0 0 7px #fff; }
+.estate-btn:hover svg { transform: translateY(-1px); }
+.estate-btn:active svg { transform: translateY(var(--lift)); filter: drop-shadow(0 0 0 var(--ink)); }
+.estate-btn[aria-busy=true] { cursor: progress; font-variant-numeric: tabular-nums; }
+.has-spot .estate-btn { display: none; }
 
 /* ---------- quick tour (first visit) ---------- */
 .tour { position: absolute; z-index: 5; left: calc(12px + var(--sl)); bottom: calc(232px + var(--sb)); width: 270px; padding: 14px 16px 16px;
@@ -306,6 +318,8 @@ svg { flex: none; }
     padding: 8px 16px calc(14px + var(--sb)) 18px; animation: up .22s ease-out; }
   .card .grab { display: block; width: 44px; height: 5px; border-radius: 3px; background: #2e262233; margin: 0 auto 8px; }
   .typing .wheel, .has-spot .wheel, .typing .signed, .has-spot .signed { display: none; }
+  .typing .estate-btn { display: none; }
+  .estate-btn { right: calc(6px + var(--sr)); bottom: calc(52px + var(--sb)); }
   .find .lab-pill { bottom: auto; top: calc(var(--st) + 122px); }
 }
 

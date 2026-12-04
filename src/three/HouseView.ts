@@ -10,7 +10,8 @@ import { ScreenLines, appLook, makeShellMat, materialColour, shellUniforms, type
 export type Walls = 'up' | 'cut' | 'down';
 export type GardenMode = 'all' | 'ground' | 'off';
 export type Level = 0 | 1 | 2;
-export type ViewState = { level: Level; walls: Walls; garden: GardenMode; sun: number; move: boolean; ready: boolean; look: AppLook };
+export type EstateMode = 'off' | 'loading' | 'on';
+export type ViewState = { level: Level; walls: Walls; garden: GardenMode; sun: number; move: boolean; ready: boolean; look: AppLook; estate: EstateMode };
 export type SpotInfo = { id: string; level: Level; indoor: boolean; found: boolean };
 // a pin you dropped yourself: a point in the house (three's x, y, z) on a floor
 type Mover = { obj: THREE.Object3D; slide: boolean; axis: THREE.Vector3; amount: number; restQ: THREE.Quaternion; restP: THREE.Vector3; t: number; to: 0 | 1 };
@@ -53,14 +54,18 @@ const SLIDE_KEYS: Record<string, [number, number]> = {
 };
 // legacy-light look of the first viewer (three r147), kept so the house looks the same
 const LIGHT_K = Math.PI;
+// The castle estate round the house (Mimi, Dec 4): its own file, loaded only when you ask for it.
+const LOT_C = new THREE.Vector3(27, 0, -32);   // middle of the walled lot (for the sun's shadows)
+const LOT_AT = new THREE.Vector3(26, 0, -30);  // what the whole-lot view looks at
+const EMIN = new THREE.Vector3(-12, 0, -75), EMAX = new THREE.Vector3(65, 14, 8);
 
-type Crown = { obj: THREE.Object3D; meshes: THREE.Mesh[]; ghosts: THREE.Mesh[]; sphere: THREE.Sphere; faded: number };
+type Crown = { obj: THREE.Object3D; meshes: THREE.Mesh[]; ghosts: THREE.Mesh[]; sphere: THREE.Sphere; faded: number; trunk?: THREE.Object3D };
 type InWall = { fl: string; full: THREE.Object3D; stub?: THREE.Object3D; c: THREE.Vector3; n: THREE.Vector3 };
 type Spot = {
   id: string; obj?: THREE.Object3D; box: THREE.Box3; centre: THREE.Vector3; mark: THREE.Vector3; level: Level; indoor: boolean;
   wall?: InWall | { full: THREE.Object3D; stub?: THREE.Object3D }; front: THREE.Vector3; mats: THREE.MeshStandardMaterial[]; el?: number;
 };
-type Part = { name: string; file: string; bytes: number; wait?: boolean };
+type Part = { name: string; file: string; bytes: number; wait?: boolean; lazy?: boolean };
 
 // scratch objects reused every frame (no garbage while you spin the house)
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _line = new THREE.Line3(), _sph = new THREE.Spherical();
@@ -100,7 +105,7 @@ function inkNormals(g: THREE.BufferGeometry): Float32Array | null {
 }
 
 export class HouseView {
-  readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false, look: 'ink' };
+  readonly state: ViewState = { level: 2, walls: 'up', garden: 'all', sun: 2, move: false, ready: false, look: 'ink', estate: 'off' };
   onState?: (s: ViewState) => void;
   onSpotClick?: (id: string | null, x: number, y: number) => void;   // x, y: where you tapped, in page pixels
   onSpots?: (info: SpotInfo[]) => void;   // spots found again after a later model part arrived
@@ -160,6 +165,13 @@ export class HouseView {
   private held = new Set<string>();   // slide keys being held down
   private fast = false;
   private lift: { t0: number; dur: number; dy: number; done: number } | null = null;
+  private base = '';
+  private lazyParts: Part[] = [];
+  private estate: THREE.Group | null = null;   // the castle estate, once loaded
+  private estateTwin: THREE.Group | null = null;   // the second plane tree, in front of the Schloss
+  private estateLoad: Promise<void> | null = null;
+  private wide = false;   // camera may go as far as the whole estate (stays on during the glide home)
+  private narrowAfter = false;   // "Back home": back to the house's own limits once the glide is over
 
   private el: HTMLElement;
 
@@ -229,8 +241,10 @@ export class HouseView {
     const base = manifestUrl.replace(/[^/]*$/, '');
     const manifest: { parts: Part[] } = await (await fetch(manifestUrl)).json();
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    const first = manifest.parts.filter(p => p.wait !== false);
-    const later = manifest.parts.filter(p => p.wait === false);
+    this.base = base;
+    this.lazyParts = manifest.parts.filter(p => p.lazy);   // only when asked for (the estate)
+    const first = manifest.parts.filter(p => p.wait !== false && !p.lazy);
+    const later = manifest.parts.filter(p => p.wait === false && !p.lazy);
     const total = first.reduce((a, p) => a + p.bytes, 0) || 1;
     const got = new Map<string, number>();
     const report = () => onProgress(Math.min(0.92, ([...got.values()].reduce((a, b) => a + b, 0) / total) * 0.92));
@@ -551,6 +565,7 @@ export class HouseView {
       let on = s.indoor ? s.level === st.level && st.walls !== 'up' : st.garden !== 'off';
       if (on && s.obj && !this.isShown(s.obj)) on = false;
       if (on && s.id !== this.focus?.id && (!fresh || this.behind.has(s.id))) on = false;   // the open one always shows
+      if (on && this.estate?.visible && s.id !== this.focus?.id) on = false;   // seen from the whole estate they'd be a blur
       _a.copy(s.mark).project(this.camera);
       if (_a.z > 1) on = false;
       const o = out.get(s.id);
@@ -662,15 +677,21 @@ export class HouseView {
   // The start view, walls up and roof on: the door side from its front-left corner (north-west), with the
   // patio and the gravel in front, like Mimi's screenshot (Dec 4). It opens a little further out and glides in
   // in (1.5 s) as the curtain lifts, so it feels alive (not when the phone asks for less motion).
-  private homeView() {
-    const c = this.controls;
-    c.enableDamping = false; c.update(); c.enableDamping = true;   // drop any leftover spin / slide
+  // where the start view looks from: which way (v) and how far (r) from the middle of the house
+  private homePose() {
     const az = THREE.MathUtils.degToRad(135), el = THREE.MathUtils.degToRad(30);
     // far enough that the whole house and garden fit the width, also on a tall phone screen (a phone gets less
     // margin round it, so the house isn't small under the big tree: review, Dec 4)
     const half = this.camera.aspect < 0.8 ? 8.6 : 12.5;
     const r = Math.max(60, half / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect));
     const v = new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), -Math.cos(el) * Math.sin(az));
+    return { v, r };
+  }
+
+  private homeView() {
+    const c = this.controls;
+    c.enableDamping = false; c.update(); c.enableDamping = true;   // drop any leftover spin / slide
+    const { v, r } = this.homePose();
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.intro = still ? null : CENTRE.clone().addScaledVector(v, r);
     this.camera.position.copy(CENTRE).addScaledVector(v, still ? r : r * 1.14);
@@ -689,6 +710,154 @@ export class HouseView {
     this.kick();
   }
 
+  // ---------- the castle estate round the house (Mimi, Dec 4) ----------
+  /** On: load the estate the first time (onProgress 0..1), then glide up and out over the whole walled lot.
+   *  Off: glide back to the start view; the estate goes away once you're home. */
+  async setEstate(on: boolean, onProgress?: (frac: number) => void) {
+    if (!on) {
+      if (this.state.estate !== 'on') return;
+      this.state.estate = 'off'; this.emit();
+      // the estate goes at once (like the garden button), then the glide home; the camera keeps its room to
+      // move until it's there, so nothing jumps
+      this.showEstate(false);
+      this.narrowAfter = true;
+      const { v, r } = this.homePose();
+      this.arcTo(CENTRE, v, r);
+      return;
+    }
+    if (this.state.estate !== 'off' || !this.state.ready) return;
+    this.state.estate = 'loading'; this.emit();
+    try {
+      if (!this.estate) await (this.estateLoad ??= this.loadEstate(onProgress));
+    } catch (e) {
+      this.estateLoad = null;
+      this.state.estate = 'off'; this.emit();
+      throw e;
+    }
+    if (this.disposed || this.state.estate !== 'loading') return;
+    this.narrowAfter = false;
+    // the whole house, roof on, garden and all
+    this.focus = null; this.glow();
+    this.state.level = 2; this.state.walls = 'up'; this.state.garden = 'all';
+    this.showEstate(true);
+    // build its shaders before the glide, so the glide doesn't stutter on the first frames
+    await (this.screen && this.look.mode === 'screen'
+      ? this.screen.warm(this.renderer, this.scene, this.camera)
+      : this.renderer.compileAsync(this.scene, this.camera)).catch(() => {});
+    if (this.disposed) return;
+    this.state.estate = 'on'; this.emit();
+    // the whole walled lot from the lane side, the Schloss at the back. Tall phone screens look more from above.
+    const phone = this.camera.aspect < 0.8;
+    const half = phone ? 42 : 50;
+    const r = Math.min(360, Math.max(90, half / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1.6, this.camera.aspect))));
+    const az = THREE.MathUtils.degToRad(-24), el = THREE.MathUtils.degToRad(phone ? 52 : 40);
+    this.arcTo(LOT_AT, new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)), r);
+  }
+
+  // a slow glide that swings round and up (or down) while it moves to look at something else
+  private arcTo(at: THREE.Vector3, dir: THREE.Vector3, r: number) {
+    const t = this.controls.target;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.flight = null;
+      t.copy(at); this.camera.position.copy(at).addScaledVector(dir, r);
+      const c = this.controls; c.enableDamping = false; c.update(); c.enableDamping = true;
+      this.apply(); this.invalidate();
+      return;
+    }
+    const s0 = new THREE.Spherical().setFromVector3(_a.copy(this.camera.position).sub(t));
+    const s1 = new THREE.Spherical().setFromVector3(_a.copy(dir).multiplyScalar(r));
+    s1.theta = s0.theta + Math.atan2(Math.sin(s1.theta - s0.theta), Math.cos(s1.theta - s0.theta));   // the short way round
+    this.flight = { t0: -1, dur: 2200, p0: this.camera.position.clone(), p1: this.camera.position.clone(), t0v: t.clone(), t1v: at.clone(), orb: { s0, s1 }, soft: true };
+    this.kick();
+  }
+
+  private async loadEstate(onProgress?: (frac: number) => void) {
+    const p = this.lazyParts.find(x => x.name === 'estate');
+    if (!p) throw new Error('This model has no estate');
+    const buf = await this.fetchWithProgress(this.base + p.file, n => onProgress?.(Math.min(0.95, (n / (p.bytes || 1)) * 0.95)));
+    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buf, '');
+    if (this.disposed) return;
+    const g = new THREE.Group();
+    g.name = 'EstateView'; g.visible = false;
+    g.add(gltf.scene);
+    // pieces named like the house's own materials use those: same look, nothing in memory twice. (Not the ones a
+    // spot or a tree crown has its own copy of: those light up or fade.)
+    const mats = new Map<string, THREE.Material>();
+    this.house.traverse(o => {
+      const mesh = o as THREE.Mesh, m = mesh.material as THREE.Material | undefined;
+      if (!mesh.isMesh || !m || Array.isArray(m) || !m.name || mats.has(m.name)) return;
+      if (this.meshOwner.has(mesh) || o.userData.ownMat || o.userData.ghost || o.userData.ink) return;
+      mats.set(m.name, m);
+    });
+    g.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = !/^Estate_Ground/.test(mesh.name) && !/^Estate_Ground/.test(mesh.parent?.name ?? '');
+      mesh.receiveShadow = true;
+      const m = mesh.material as THREE.MeshStandardMaterial;
+      if (!m || Array.isArray(m)) return;
+      if (m.name && mats.has(m.name)) { mesh.material = mats.get(m.name)!; return; }
+      if (m.map) m.map.anisotropy = 4;
+      if (m.name === 'est_shutter' && m.map) { m.map.magFilter = THREE.NearestFilter; m.map.colorSpace = THREE.SRGBColorSpace; }
+    });
+    // The second plane tree: our tree, mirrored across the gate (the two stand side by side in front of the Schloss).
+    const trunk = this.get('Tree_Plane_trunk'), crown = this.get('Tree_Plane_crown');
+    if (trunk && crown) {
+      const twinG = new THREE.Group();
+      const mirror = new THREE.Matrix4().makeTranslation(60.5, 0, -1).multiply(new THREE.Matrix4().makeScale(-1, 1, 1));
+      const twin = (src: THREE.Object3D) => {
+        const t = src.clone(true);
+        const drop: THREE.Object3D[] = [];
+        t.traverse(k => { if (k.userData.ghost || k.userData.ink) drop.push(k); delete k.userData.inkTwin; delete k.userData.crown; });
+        for (const k of drop) k.removeFromParent();
+        t.matrixAutoUpdate = false;
+        t.matrix.copy(mirror).multiply(src.matrixWorld);
+        twinG.add(t);
+        return t;
+      };
+      const t2 = twin(trunk), c2 = twin(crown);
+      g.add(twinG);
+      g.updateMatrixWorld(true);
+      const meshes: THREE.Mesh[] = [];
+      c2.traverse(k => { if ((k as THREE.Mesh).isMesh) meshes.push(k as THREE.Mesh); });
+      for (const k of meshes) {   // its own leaves, solid to start with (ours may be see-through right now)
+        const m = (k.material as THREE.Material).clone();
+        m.transparent = false; m.opacity = 1; m.depthWrite = true;
+        k.material = m; k.renderOrder = 0; k.visible = true; k.castShadow = true;
+      }
+      t2.traverse(k => { k.visible = true; });
+      const ghosts = meshes.map(k => {
+        const gh = new THREE.Mesh(k.geometry, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true }));
+        gh.renderOrder = 1; gh.visible = false; gh.userData.ghost = true;
+        k.add(gh);
+        return gh;
+      });
+      const sphere = new THREE.Box3().setFromObject(c2).getBoundingSphere(new THREE.Sphere());
+      this.crowns.push({ obj: c2, meshes, ghosts, sphere, faded: 0, trunk: t2 });
+      this.estateTwin = twinG;
+    }
+    this.scene.add(g);
+    g.updateMatrixWorld(true);
+    this.estate = g;
+    onProgress?.(1);
+  }
+
+  private showEstate(on: boolean) {
+    if (!this.estate) return;
+    this.estate.visible = on;
+    if (on) this.setWide(true);
+    this.shadowDirty = true;
+    this.apply();
+  }
+
+  // how far out the camera may go and how far it sees: the whole estate, or the house and garden
+  private setWide(on: boolean) {
+    this.wide = on;
+    this.controls.maxDistance = on ? 400 : 170;
+    this.camera.near = on ? 1 : 0.5; this.camera.far = on ? 900 : 400;
+    this.camera.updateProjectionMatrix();
+  }
+
   private emit() { this.onState?.({ ...this.state }); }
 
   private vis(o: THREE.Object3D | undefined, v: boolean) {
@@ -702,9 +871,10 @@ export class HouseView {
     const a = THREE.MathUtils.degToRad(s.az), e = THREE.MathUtils.degToRad(s.el);
     const px = Math.sin(a) * EAST[0] + Math.cos(a) * NORTH[0], py = Math.sin(a) * EAST[1] + Math.cos(a) * NORTH[1];
     const dir = new THREE.Vector3(px * Math.cos(e), Math.sin(e), -py * Math.cos(e));
-    const garden = this.state.garden !== 'off';
-    const c = garden ? PATCH_C : CENTRE, half = garden ? 30 : 16;
-    const pos = c.clone().addScaledVector(dir, 100);
+    const garden = this.state.garden !== 'off', lot = !!this.estate?.visible;
+    // with the estate on, the shadows cover the whole walled lot (a bit softer up close)
+    const c = lot ? LOT_C : garden ? PATCH_C : CENTRE, half = lot ? 52 : garden ? 30 : 16;
+    const pos = c.clone().addScaledVector(dir, lot ? 140 : 100);
     if (!pos.equals(this.sun.position)) this.shadowDirty = true;
     this.sun.position.copy(pos);
     this.sun.target.position.copy(c);
@@ -715,7 +885,7 @@ export class HouseView {
     this.hemi.groundColor.setHex(0xcdbfa8, THREE.LinearSRGBColorSpace);
     this.hemi.intensity = s.h * LIGHT_K;
     const sc = this.sun.shadow.camera;
-    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = 40; sc.far = 170;
+    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = lot ? 60 : 40; sc.far = lot ? 240 : 170;
     sc.updateProjectionMatrix();
   }
 
@@ -737,7 +907,7 @@ export class HouseView {
         if (k.userData.inkTwin) k.userData.inkTwin.visible = !on;
       }
       for (const g of c.ghosts) g.visible = on;
-      this.vis(this.get('Tree_Plane_trunk'), mode !== 2);
+      this.vis(c.trunk ?? this.get('Tree_Plane_trunk'), mode !== 2);
     }
   }
 
@@ -748,10 +918,12 @@ export class HouseView {
 
   apply(full = true) {
     const st = this.state;
-    const garden = this.get('Garden');
-    this.vis(garden, st.garden !== 'off');
+    const garden = this.get('Garden'), lot = !!this.estate?.visible;
+    // the estate's ground has a hole where the garden patch is, so with the estate on the patch always shows
+    this.vis(garden, st.garden !== 'off' || lot);
     this.vis(this.get('Garden_Plants'), st.garden === 'all');
-    this.vis(this.get('Lot'), st.garden === 'off' || !garden);
+    this.vis(this.get('Lot'), !lot && (st.garden === 'off' || !garden));
+    this.vis(this.estateTwin ?? undefined, st.garden === 'all');
     if (full) this.placeSun();
     this.fadeTrees();
     const top = (['GF', 'UF', null] as const)[st.level];   // whose walls the wall buttons move (none on the attic)
@@ -936,8 +1108,9 @@ export class HouseView {
       const f = this.flight;
       if (f.t0 < 0) f.t0 = now;
       const k = Math.min(1, (now - f.t0) / f.dur), e = f.soft ? (1 - Math.cos(Math.PI * k)) / 2 : ease(k);
-      if (f.orb) {
+      if (f.orb) {   // swing round what you look at (which may itself glide somewhere else)
         const { s0, s1 } = f.orb;
+        this.controls.target.lerpVectors(f.t0v, f.t1v, e);
         _sph.set(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + (s1.theta - s0.theta) * e);
         this.camera.position.setFromSpherical(_sph).add(this.controls.target);
       } else {
@@ -948,6 +1121,7 @@ export class HouseView {
       this.apply(false);
       busy = true;
     }
+    if (this.narrowAfter && !this.flight) { this.narrowAfter = false; this.setWide(false); busy = true; }   // home again
     const sec = this.lastFrame ? Math.min(0.05, (now - this.lastFrame) / 1000) : 1 / 60;
     if (this.held.size) {   // keyboard slide along the ground, relative to where you're facing
       let fx = 0, rx = 0;
@@ -1075,8 +1249,9 @@ export class HouseView {
     };
   }
 
-  private keepOnPatch() {   // keep the view on the garden patch, so you can't slide the house off into nowhere
-    const t = this.controls.target, c = _a.copy(t).clamp(TMIN, TMAX);
+  private keepOnPatch() {   // keep the view on the garden patch (or the estate), so you can't slide off into nowhere
+    const lot = this.wide;
+    const t = this.controls.target, c = _a.copy(t).clamp(lot ? EMIN : TMIN, lot ? EMAX : TMAX);
     if (!c.equals(t)) { this.camera.position.add(_b.copy(c).sub(t)); t.copy(c); }
   }
 

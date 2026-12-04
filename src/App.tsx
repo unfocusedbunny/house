@@ -502,6 +502,7 @@ export default function App() {
         </section>
       )}
       <p className="signed">Made by Mimi with Claude</p>
+      {view?.ready && <EstateButton view={view} v={v} onError={() => say('Couldn’t load the estate. Try again?')} />}
 
       {tour && !curtain && (
         <section className="tour" aria-label="Quick tour">
@@ -867,6 +868,39 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
 
 
 // ---------- find my stuff ----------
+// The castle estate round the house (Mimi, Dec 4): loads the first time you tap it, then glides up and out over
+// the whole walled lot. "Back home" glides back to the start view. No pill (Mimi): a castle sticker with its name
+// under it; the castle fills ochre from the ground up while it loads.
+const CASTLE = 'M6 42V22h4v-5h4v-5h4V7h12v5h4v5h4v5h4v20Z';
+const HOME = 'M7 42V23L24 9l17 14v19Z';
+function EstateButton({ view, v, onError }: { view: ViewState; v: HouseView | null; onError: () => void }) {
+  const [pct, setPct] = useState(0);
+  const st = view.estate, loading = st === 'loading', on = st === 'on';
+  const go = () => {
+    if (!v || loading) return;
+    if (on) { v.setEstate(false); return; }
+    setPct(0);
+    v.setEstate(true, f => setPct(f)).catch(() => onError());
+  };
+  const shape = on ? HOME : CASTLE;
+  return (
+    <button className="estate-btn" onClick={go} aria-disabled={loading} aria-busy={loading}
+      title={on ? 'Back to our house' : 'See the castle estate round the house'}>
+      <svg viewBox="0 0 48 44" aria-hidden="true">
+        <clipPath id="estate-fill"><rect x="0" y={44 - 44 * pct} width="48" height={44 * pct} /></clipPath>
+        <path className="body" d={shape} />
+        {loading && <path className="load" d={shape} clipPath="url(#estate-fill)" />}
+        {on ? (
+          <path className="line" d="M20.5 42v-8h7v8M30 26h5v5h-5z" />
+        ) : (
+          <path className="line" d="M20.5 42v-6a3.5 3.5 0 0 1 7 0v6M12 25h4v5h-4zM32 25h4v5h-4zM22 13h4v5h-4z" />
+        )}
+      </svg>
+      <span className="lbl">{on ? 'Back home' : loading ? `Loading… ${Math.round(pct * 100)}%` : 'See the estate'}</span>
+    </button>
+  );
+}
+
 const PinIcon = () => (
   <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" opacity=".35" /><circle cx="12" cy="12" r="3.6" /></svg>
 );

@@ -23,7 +23,10 @@ const PARTS = {
 };
 
 fs.mkdirSync(OUT, { recursive: true });
-for (const f of fs.readdirSync(OUT)) if (f.endsWith('.glb')) fs.unlinkSync(`${OUT}/${f}`);
+for (const f of fs.readdirSync(OUT)) if (/^(house|garden)-.*\.glb$/.test(f)) fs.unlinkSync(`${OUT}/${f}`);
+// parts that load only on request (the castle estate, scripts/build-estate.mjs) stay as they are
+let lazy = [];
+try { lazy = JSON.parse(fs.readFileSync(`${OUT}/manifest.json`, 'utf8')).parts.filter(p => p.lazy); } catch { /* first build */ }
 const manifest = { parts: [] };
 const known = Object.values(PARTS).flat();
 
@@ -67,5 +70,6 @@ for (const [part, keep] of Object.entries(PARTS)) {
   manifest.parts.push({ name: part, file, bytes: bytes.byteLength });
   console.log(part, (bytes.byteLength / 1024).toFixed(0) + ' KB');
 }
+manifest.parts.push(...lazy);
 fs.writeFileSync(`${OUT}/manifest.json`, JSON.stringify(manifest, null, 2));
 console.log('source', (fs.statSync(SRC).size / 1024).toFixed(0) + ' KB');
