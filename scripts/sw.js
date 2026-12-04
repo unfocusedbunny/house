@@ -11,9 +11,10 @@ self.addEventListener('install', e => {
     .then(c => c.addAll(FILES.map(f => new Request(f, { cache: FRESH.includes(f) ? 'no-cache' : 'default' }))))
     .then(() => self.skipWaiting()));
 });
+// The copy before this one stays too (one version back): a page that was already open still needs its files.
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith('ow-') && k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => { const old = keys.filter(k => k.startsWith('ow-') && k !== CACHE); return Promise.all(old.slice(0, -1).map(k => caches.delete(k))); })
     .then(() => self.clients.claim()));
 });
 
@@ -25,7 +26,7 @@ function networkFirst(req, key) {
     const give = r => { if (!done && r) { done = true; resolve(r); } };
     const saved = () => caches.match(key, { cacheName: CACHE });
     const t = setTimeout(() => saved().then(give), 4000);
-    fetch(req).then(r => { clearTimeout(t); give(r); })
+    fetch(req).then(r => { clearTimeout(t); return r.ok ? give(r) : saved().then(c => give(c || r)); })   // a server error: the copy
       .catch(() => { clearTimeout(t); saved().then(r => give(r || Response.error())); });
   });
 }
@@ -37,6 +38,6 @@ self.addEventListener('fetch', e => {
   if (url.origin !== location.origin) return;   // the database and logins are never touched
   if (req.mode === 'navigate') { e.respondWith(networkFirst(req, '/')); return; }
   if (FRESH.includes(url.pathname)) { e.respondWith(networkFirst(req, url.pathname)); return; }
-  // everything else has its version in its name, so the saved copy is always the right one
-  if (FILES.includes(url.pathname)) e.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then(r => r || fetch(req)));
+  // everything else: this version's copy, else the one before (for a page that was already open), else the network
+  e.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then(r => r || caches.match(url.pathname)).then(r => r || fetch(req)));
 });

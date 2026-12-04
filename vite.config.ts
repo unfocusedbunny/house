@@ -32,7 +32,9 @@ function offlineCopy(): Plugin {
       const fonts = fs.readdirSync('public/fonts').map(f => 'fonts/' + f);
       const files = ['/', ...[...built, 'model/manifest.json', ...parts, ...fonts, 'icon.svg'].map(f => '/' + f)];
       const page = bundle['index.html'];
-      const version = createHash('sha256').update(files.join('\n') + manifest + (page && 'source' in page ? String(page.source) : '')).digest('hex').slice(0, 12);
+      const hash = createHash('sha256').update(files.join('\n') + manifest + (page && 'source' in page ? String(page.source) : ''));
+      for (const f of [...fonts, 'icon.svg']) hash.update(fs.readFileSync('public/' + f));   // (these keep their names when they change)
+      const version = hash.digest('hex').slice(0, 12);
       const source = fs.readFileSync('scripts/sw.js', 'utf8').replace('__FILES__', JSON.stringify(files)).replace('__VERSION__', version);
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
     },

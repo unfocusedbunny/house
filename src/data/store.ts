@@ -24,7 +24,7 @@ export interface Store {
   subscribeSpots(cb: (spots: CustomSpot[]) => void): () => void;
   saveSpot(s: CustomSpot): Promise<void>;   // new pin, or a new name
   removeSpot(id: string): Promise<void>;
-  who(id: string | null | undefined): string | null;   // "you", a name (Mimi, Miguel), or null if it's not known
+  who(id: string | null | undefined): string | null;   // "you", the other person's name, or null if it's not known
 }
 
 export const newPinId = () => 'pin-' + crypto.randomUUID();

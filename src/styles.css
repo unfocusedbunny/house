@@ -260,11 +260,11 @@ svg { flex: none; }
 .namefield input { width: 100%; font: 650 21px var(--display); border: 2px solid var(--ink); border-radius: 12px; padding: 6px 10px; background: #fff; }
 .things { list-style: none; margin: 4px 0 10px; padding: 0; }
 .things li + li { border-top: 1.5px solid var(--rule); }
-.thing { display: flex; align-items: center; gap: 6px; width: calc(100% + 16px); min-height: 50px; border: 0; background: none; padding: 6px 8px 6px 10px; margin: 0 -8px 0 -10px; text-align: left; border-radius: 12px; font: 700 17px var(--ui); color: var(--ink); }
+.thing { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; width: calc(100% + 16px); min-height: 50px; border: 0; background: none; padding: 6px 8px 6px 10px; margin: 0 -8px 0 -10px; text-align: left; border-radius: 12px; font: 700 17px var(--ui); color: var(--ink); }
 .thing:hover { background: var(--paper-2); }
 .thing .name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .thing .tag { margin-left: 0; }
-.thing .meta { display: block; margin-top: 1px; color: var(--muted); font: 600 13px/1.3 var(--ui); }   /* who moved it, when */
+.thing .meta { flex-basis: 100%; margin-top: -2px; color: var(--muted); font: 600 13px/1.3 var(--ui); }   /* who moved it, when: its own line, the full width */
 .things li.lent .meta { color: var(--ink); font-weight: 750; }   /* lent out: who has it */
 .tag.lent { border-style: dashed; }
 .thing .chev { color: var(--muted); font-size: 24px; line-height: 1; margin-left: 2px; }

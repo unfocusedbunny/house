@@ -79,7 +79,8 @@ export class SupaStore implements Store {
   private readonly email: string;
   private loaded = false;   // the list came in at least once: from then on a copy is kept on this device
   private saveT = 0;
-  private people = new Map<string, string>();   // who's who: the names for "Miguel moved it" (05_moved_and_lent.sql)
+  private synced = 0;   // when the list last came from the database (the "your list from 10:20" on the saved copy)
+  private people = new Map<string, string>();   // who's who: the names for "Sam moved it" (05_moved_and_lent.sql)
   private items: Item[] = [];
   private spots: CustomSpot[] = [];
   private subs = new Set<(items: Item[]) => void>();
@@ -98,9 +99,11 @@ export class SupaStore implements Store {
     await Promise.all([this.refresh(), this.refreshSpots().catch(() => {}), this.loadPeople().catch(() => {})]);
     if (this.stopped) return this;   // logged out while it was loading: don't open anything that nobody closes
     this.loaded = true; this.save();
+    window.addEventListener('pagehide', this.flush);   // closing the app right after a change: still save it
     // phone and laptop keep each other up to date; every (re)connect catches up on what was missed
     this.channel = this.sb.channel('items-' + crypto.randomUUID())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, p => {
+        this.synced = Date.now();
         if (p.eventType === 'DELETE') this.items = this.items.filter(i => i.id !== (p.old as Row).id);
         else {
           const it = toItem(p.new as Row);
@@ -126,7 +129,8 @@ export class SupaStore implements Store {
   }
   stop() {
     this.stopped = true;
-    clearTimeout(this.saveT);
+    clearTimeout(this.saveT); this.saveT = 0;
+    window.removeEventListener('pagehide', this.flush);
     for (const c of [this.channel, this.spotChannel]) if (c) this.sb.removeChannel(c);
     this.channel = this.spotChannel = null;
     document.removeEventListener('visibilitychange', this.onVisible);
@@ -140,6 +144,7 @@ export class SupaStore implements Store {
     if (res.error) throw new Error(res.error.message);
     this.cols = n;
     if (this.stopped) return;
+    this.synced = Date.now();
     const rows = (res.data as unknown as Row[]).map(toItem);
     const ids = new Set(rows.map(r => r.id));
     this.items = sortItems([...rows, ...[...this.pending.values()].filter(p => !ids.has(p.id))]);
@@ -167,14 +172,18 @@ export class SupaStore implements Store {
   private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); this.save(); }
   private emitSpots() { const copy = [...this.spots]; for (const s of this.spotSubs) s(copy); this.save(); }
   // the copy for no signal: written a moment after the list changes (once, for a burst of changes)
+  // (only what the database has: a thing still being saved, or one whose save failed, stays out)
   private save() {
     if (!this.loaded || this.stopped) return;
     clearTimeout(this.saveT);
-    this.saveT = window.setTimeout(() => {
-      if (this.stopped) return;
-      writeSaved({ userId: this.userId, email: this.email, at: Date.now(), items: this.items, spots: this.spots, people: [...this.people] });
-    }, 500);
+    this.saveT = window.setTimeout(this.flush, 500);
   }
+  private flush = () => {
+    if (!this.saveT || this.stopped) return;
+    clearTimeout(this.saveT); this.saveT = 0;
+    const items = this.items.filter(i => !this.pending.has(i.id));
+    writeSaved({ userId: this.userId, email: this.email, at: this.synced || Date.now(), items, spots: this.spots, people: [...this.people] });
+  };
   // with no signal, say so at once (instead of a long wait and a puzzling error)
   private online() { if (!navigator.onLine) throw new Error(OFFLINE); }
   subscribe(cb: (items: Item[]) => void) { this.subs.add(cb); cb([...this.items]); return () => { this.subs.delete(cb); }; }

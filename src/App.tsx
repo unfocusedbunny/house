@@ -129,7 +129,9 @@ export default function App() {
       real.current?.store.stop();
       const st = new m.SupaStore(session.user.id, session.user.email ?? 'you');
       real.current = { store: st, userId: session.user.id };
-      try { await st.start(); } catch (e) {
+      // with the saved copy showing, a barely-there signal shouldn't keep it waiting: after 10 s it counts as no signal
+      const slow = showingSaved(session.user.id) ? new Promise<never>((_, no) => setTimeout(() => no(new Error('slow')), 10000)) : null;
+      try { await (slow ? Promise.race([st.start(), slow]) : st.start()); } catch (e) {
         if (real.current?.store === st) real.current = null;   // so the next try starts fresh
         st.stop();
         const sv = showingSaved(session.user.id);
@@ -150,7 +152,13 @@ export default function App() {
   }, [toDemo, closeAll]);
   // someone logged in here before: their list (a saved copy left behind after logging out never shows)
   useEffect(() => { if (hasSession()) startAuth().catch(e => say('Login trouble: ' + (e.message || e))); else clearSaved(); }, [startAuth]);
-  // showing the saved copy: try the live list again when the signal comes back or the phone wakes up
+  // showing the saved copy: try the live list again every half minute (a phone can say it's online when it
+  // barely is), and at once when the signal comes back or the phone wakes up
+  useEffect(() => {
+    if (stale === null) return;
+    const t = setInterval(() => { if (navigator.onLine && !document.hidden) retry.current(); }, 30000);
+    return () => clearInterval(t);
+  }, [stale]);
   useEffect(() => {
     const again = () => { if (staleRef.current !== null && navigator.onLine && !document.hidden) retry.current(); };
     const on = () => { setOnline(true); again(); }, off = () => setOnline(false);
@@ -233,7 +241,7 @@ export default function App() {
     return [...new Set([...CATEGORIES, ...used])].sort((a, b) => a.localeCompare(b));
   }, [items]);
 
-  // "Miguel moved it here yesterday, from Shoe rack" / "You put it here on Dec 3"
+  // "Sam moved it here yesterday, from Shoe rack" / "You put it here on Dec 3"
   const movedNote = (it: Item) => {
     if (it.lentTo) return `Lent to ${it.lentTo} ${since(it.lentAt)}`;
     if (!it.movedAt) return null;
@@ -403,6 +411,8 @@ export default function App() {
   useEffect(() => {
     if (!settled) return;
     viewRef.current?.startIntro();
+    // the offline copy (scripts/sw.js), set up a few seconds after the house is in, so it never competes with it
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) setTimeout(() => navigator.serviceWorker.register('/sw.js').catch(() => {}), 3000);
     const t = setTimeout(() => setCurtain(false), 400);
     return () => clearTimeout(t);
   }, [settled]);
@@ -490,12 +500,16 @@ export default function App() {
   };
   const lend = (it: Item, to: string) => safely(store.lend(it.id, to).then(() => say(`Lent “${it.name}” to ${to}`)));
   const gotBack = (it: Item) => safely(store.lend(it.id, null).then(() => say(`“${it.name}” is back`, () => { setToast(null); lend(it, it.lentTo!); })));
+  const editThing = (id: string, lending: boolean) => {
+    if (offline) { say(OFFLINE); return; }   // say so now, not after typing it all in
+    setCardMode('list'); setEditLend(lending); setEditId(id);
+  };
   const thingMenu = (it: Item): PieItem[] => [
     { label: 'Move to', sub: [...moveTree(it.spotId, to => moveThing(it, to)), { label: 'A new pin', run: () => startPin(it.id) }] },
-    { label: 'Edit', run: () => { setCardMode('list'); setEditLend(false); setEditId(it.id); } },
+    { label: 'Edit', run: () => editThing(it.id, false) },
     it.lentTo
       ? { label: 'Got it back', hint: it.lentTo, run: () => gotBack(it) }
-      : { label: 'Lend', run: () => { setCardMode('list'); setEditLend(true); setEditId(it.id); } },
+      : { label: 'Lend', run: () => editThing(it.id, true) },
     { label: 'Throw out', sub: [
       { label: 'Bin', run: () => throwOut(it, 'Binned') },
       { label: 'Recycle', run: () => throwOut(it, 'Recycled') },
@@ -550,7 +564,7 @@ export default function App() {
           {email ? (
             <>
               {offline
-                ? <button className="badge offline" onClick={() => say(stale !== null ? offlineNote(stale) : OFFLINE)}>Offline</button>
+                ? <button className="badge offline" onClick={() => { say(stale !== null ? offlineNote(stale) : OFFLINE); if (stale !== null && navigator.onLine) retry.current(); }}>Offline</button>
                 : <span className="badge home" title={`Logged in as ${email}`}>Home</span>}
               <button className="link" onClick={logout}>Log out</button>
             </>
@@ -1095,10 +1109,11 @@ function SpotCard(p: {
                 <ThingEditor it={it} categories={p.categories} onDone={patch => { p.onEditId(null); if (patch) p.onEdit(it.id, patch); }} />
               ) : (
                 <button className="thing" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={`${it.name}: move, edit or throw out`}>
-                  <span className="name">{it.name}{(() => { const n = p.note(it); return n && <small className="meta">{n}</small>; })()}</span>
+                  <span className="name">{it.name}</span>
                   {it.category && <em className="tag">{it.category}</em>}
                   {it.id === p.hi && <span className="found">found</span>}
                   <span className="chev" aria-hidden="true">⋯</span>
+                  {(() => { const n = p.note(it); return n && <small className="meta">{n}</small>; })()}
                 </button>
               )}
             </li>

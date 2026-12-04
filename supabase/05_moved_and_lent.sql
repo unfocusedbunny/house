@@ -1,5 +1,5 @@
 -- Run once, after 04_hidden_dots.sql (Supabase: SQL Editor, paste, Run). Safe to run twice.
--- Adds: who moved each thing, when and from where ("Miguel moved it here yesterday, from Shoe rack"),
+-- Adds: who moved each thing, when and from where ("Sam moved it here yesterday, from Shoe rack"),
 -- and lending ("Lent to Anna since Dec 4").
 
 -- 1. Who moved it. The database fills these in itself, so the app can't get them wrong.
@@ -39,7 +39,7 @@ end $$;
 drop trigger if exists items_moved on public.items;
 create trigger items_moved before insert or update on public.items for each row execute function public.stamp_move();
 
--- 3. Your names, for "Miguel moved it". Only the two of you can read them.
+-- 3. Your names, for "Sam moved it". Only the two of you can read them.
 alter table public.members add column if not exists name text check (name is null or char_length(name) between 1 and 40);
 create or replace function public.house_people() returns table (id uuid, name text)
 language sql stable security definer set search_path = '' as $$
@@ -50,6 +50,7 @@ $$;
 revoke all on function public.house_people() from public, anon;
 grant execute on function public.house_people() to authenticated;
 
--- Put your own email in the first line (the one you log in with). The second line names the other person.
-update public.members set name = 'Mimi' where lower(email) = lower('you@example.com');
-update public.members set name = 'Miguel' where name is null;
+-- Put your names and your own email (the one you log in with) in these two lines; they never go in this public
+-- repo. The second line names the other person. Running it again with a fixed first line puts it right.
+update public.members set name = 'Your name' where lower(email) = lower('you@example.com');
+update public.members set name = 'Their name' where name is null;
