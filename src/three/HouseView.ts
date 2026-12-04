@@ -166,8 +166,10 @@ export class HouseView {
     this.el = el;
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     // no smoothing on the canvas itself: the lines pass draws the house into its own (smoothed) picture and only
-    // copies that to the screen, so canvas smoothing would cost memory for nothing (review, Dec 4)
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
+    // copies that to the screen, so canvas smoothing would cost memory for nothing (review, Dec 4). The line
+    // lab (?lab) keeps it, for its looks that draw straight to the screen.
+    const lab = new URLSearchParams(location.search).has('lab');
+    this.renderer = new THREE.WebGLRenderer({ antialias: lab, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -245,8 +247,10 @@ export class HouseView {
       ? this.screen.warm(this.renderer, this.scene, this.camera)
       : this.renderer.compileAsync(this.scene, this.camera)).catch(() => {});
     if (this.disposed) return;
-    this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false;
-    this.draw();
+    if (this.screen || this.look.mode !== 'screen') {   // (no lines picture yet if the view had no size so far)
+      this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false;
+      this.draw();
+    }
     onProgress(1);
     this.state.ready = true;
     this.emit();
