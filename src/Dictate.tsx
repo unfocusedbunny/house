@@ -6,6 +6,7 @@ import type { SpotDef } from './data/spots';
 import type { Item } from './data/store';
 import { hear, sameThings } from './data/parse';
 import type { Level } from './three/HouseView';
+import { Ico } from './Controls';
 
 // ---------- the listening ----------
 type Rec = {
@@ -115,14 +116,14 @@ export function DictateCard(p: {
   const listening = !lines;
   const failed = listening && heard.done && !heard.text;
   return (
-    <section className="card dictate" aria-label="Say where you put it">
+    <section className="card glass dictate" aria-label="Say where you put it">
       <div className="grab" aria-hidden="true" />
       <div className="head">
         <div>
           <h2>{listening ? (failed ? 'Didn’t catch that' : 'Listening…') : 'Is this right?'}</h2>
           <p className="sub">{listening ? 'Say it like: winter boots in the upstairs wardrobe' : <>You said: <q>{said}</q></>}</p>
         </div>
-        <div className="tools"><button className="iconbtn" aria-label="Cancel" onClick={p.onCancel}>×</button></div>
+        <div className="tools"><button className="iconbtn" aria-label="Cancel" onClick={p.onCancel}><Ico n="x" /></button></div>
       </div>
 
       {listening ? (
@@ -147,7 +148,7 @@ export function DictateCard(p: {
                 <li key={l.key}>
                   <div className="line">
                     <input value={l.name} onChange={e => edit(l.key, { name: e.target.value, use: null })} aria-label="Thing" maxLength={200} />
-                    <button type="button" className="clear" aria-label={`Leave out ${l.name}`} onClick={() => setLines(ls => ls!.filter(x => x.key !== l.key))}>×</button>
+                    <button type="button" className="clear" aria-label={`Leave out ${l.name}`} onClick={() => setLines(ls => ls!.filter(x => x.key !== l.key))}><Ico n="x" /></button>
                   </div>
                   {options.length > 0 && (
                     <select value={move ? move.id : 'new'} onChange={e => edit(l.key, { use: e.target.value })} aria-label={`New, or one you have: ${l.name}`}>

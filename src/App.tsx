@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { HouseView, LEVELS, SUNS, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
+import { HouseView, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
 import { SPOTS, type SpotDef } from './data/spots';
 import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
 import { clearSaved, OFFLINE, readSaved, SavedStore } from './data/saved';
 import { confidentSpot, findItems, rankSpots, sameName, searchSpots, splitAdd, takeCategory, thingName } from './data/parse';
 import Lab from './Lab';
 import { Pie, type PieItem } from './Pie';
-import { canDictate, DictateCard, Listener, MicIcon, type Saved } from './Dictate';
+import { canDictate, DictateCard, Listener, type Saved } from './Dictate';
+import { FLOOR_KEYS, Ico, LittleHouse, Sun, ViewBar, WALL_ICON, type FloorKey } from './Controls';
+import { pictureFor } from './data/emoji';
 
 const MODEL = '/model/manifest.json';
 // line style lab for the outline experiments: add ?lab to the link (always on in branch previews)
@@ -27,8 +29,16 @@ const MIC_DEMO = typeof location !== 'undefined' && new URLSearchParams(location
 const NEW_PIN = 'pin-new';   // the pin you're dropping right now, before it has a name
 const wide = () => window.innerWidth >= 820;
 // how much of the screen the find card covers, so a found spot lands where you can still see it
-// (and the title + search bar along the top: on a phone they take the top ~110 px)
-const cardInsets = () => (wide() ? { right: 412, bottom: 0, top: 60 } : { right: 0, bottom: Math.min(window.innerHeight * 0.5, 440), top: 112 });
+// (and the buttons along the top, and the bar along the bottom)
+const cardInsets = () => (wide()
+  ? { right: 392, bottom: 84, top: 72 }
+  : { right: 0, bottom: Math.min(window.innerHeight * 0.46, 400) + 92, top: 72 });
+// the card's two looks (Mimi, Dec 4): a list, or pictures (an emoji for each thing); remembered on this device
+const VIEW_KEY = 'ow-card-view';
+type CardView = 'list' | 'pics';
+const cardViewAtStart = (): CardView => { try { return localStorage.getItem(VIEW_KEY) === 'pics' ? 'pics' : 'list'; } catch { return 'list'; } };
+// which floor a spot is on, for its colour: blue door = ground, ochre shutters = upstairs, red roof = attic, hedge = garden
+const floorOf = (m: SpotMeta | undefined): FloorKey => (!m ? 'ground' : !m.indoor ? 'garden' : FLOOR_KEYS[m.level]);
 // would the card, or the search bar at the top, hide this point on screen?
 const hiddenAt = (p: { x: number; y: number } | undefined, ins: { right: number; bottom: number; top: number }) =>
   !!p && (p.y < ins.top || (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom));
@@ -71,15 +81,20 @@ export default function App() {
   const [curtain, setCurtain] = useState(true);
   const [settled, setSettled] = useState(false);   // loaded, spots in place, first frames drawn: the curtain can lift
   const [help, setHelp] = useState(false);
+  const [acct, setAcct] = useState(false);   // your login: who you are, a password for the home-screen app, Log out
   const [tour, setTour] = useState(() => !seenTour());
-  useEffect(() => {   // the help card closes on Escape or a tap anywhere else
-    if (!help) return;
-    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.helpcard, .helpbtn')) setHelp(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setHelp(false); };
+  const [cardView, setCardView] = useState<CardView>(cardViewAtStart);
+  useEffect(() => { try { localStorage.setItem(VIEW_KEY, cardView); } catch { /* fine */ } }, [cardView]);
+  // the help card and the login card close on Escape or a tap anywhere else
+  useEffect(() => {
+    if (!help && !acct) return;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.pop, .tb, .vmore')) { setHelp(false); setAcct(false); } };
     document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
-  }, [help]);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [help, acct]);   // (Escape: see escRef, so it closes only the card on top)
+  // opened (also from a row in the phone's ⋯ sheet): focus goes into it, so the keyboard and screen readers follow
+  useEffect(() => { if (help) document.getElementById('helpcard')?.focus(); }, [help]);
+  useEffect(() => { if (acct) document.getElementById('acct')?.focus(); }, [acct]);
   const endTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* private mode: it just shows again next time */ } };
 
   useEffect(() => store.subscribe(setItems), [store]);
@@ -444,6 +459,7 @@ export default function App() {
   // arrows / WASD slide (Shift = faster), < > turn, + - zoom, M = what a drag does, / = search, Esc = close
   const escRef = useRef<() => boolean>(() => false);
   escRef.current = () => {
+    if (help || acct) { setHelp(false); setAcct(false); return true; }
     if (pie) { setPie(null); return true; }
     if (dictating) { setDictating(null); return true; }
     if (placing) { cancelPin(); return true; }
@@ -617,15 +633,27 @@ export default function App() {
   const markers = useMemo(() => {
     const out = new Map<string, number>();   // things lent out from each spot (a little arrow on its dot)
     for (const i of lentOut) out.set(i.spotId, (out.get(i.spotId) ?? 0) + 1);
-    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id), out: out.get(s.id) ?? 0 }));
-    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true, hidden: false, out: 0 });
+    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id), out: out.get(s.id) ?? 0, floor: floorOf(meta[s.id]) }));
+    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true, hidden: false, out: 0, floor: floorOf(meta[NEW_PIN]) });
     return list;
-  }, [spots, placedAt, hiddenIds, lentOut]);
+  }, [spots, placedAt, hiddenIds, lentOut, meta]);
+  // how many things on each floor, beside the little house
+  const floorCounts = useMemo(() => {
+    const c: Record<FloorKey, number> = { ground: 0, up: 0, attic: 0, garden: 0 };
+    for (const i of items) { const m = meta[i.spotId]; if (m) c[floorOf(m)]++; }
+    return c;
+  }, [items, meta]);
   const sel = placing?.at ? NEW_PIN : spotId;
   const typing = !!query.trim();
 
+  const est = useEstate(view, v, () => say('Couldn’t load the estate. Try again?'));
+  const initial = email ? ([...email.trim()][0] ?? '').toUpperCase() : '';
+  const offlineTap = () => { say(stale !== null ? offlineNote(stale) : OFFLINE); if (stale !== null && navigator.onLine) retry.current(); };
+
   return (
     <div className={`app find${typing || searching ? ' typing' : ''}${spot || placing?.at || dictating ? ' has-spot' : ''}${placing ? ' placing' : ''}`}>
+      {/* no app name on the screen for now (Mimi, Dec 4); screen readers still get it */}
+      <h1 className="sr">Wachthaus: Finding my stuff</h1>
       <div className="stage" ref={stageRef} aria-label="3D view of the house" />
       {ready && v && (
         <Markers
@@ -634,46 +662,18 @@ export default function App() {
         />
       )}
 
-      <header className="mini">
-        <h1>Wachthaus:<span className="sub"> Finding my stuff</span></h1>
-        <div className="who">
-          {email ? (
-            <>
-              {offline
-                ? <button className="badge offline" onClick={() => { say(stale !== null ? offlineNote(stale) : OFFLINE); if (stale !== null && navigator.onLine) retry.current(); }}>Offline</button>
-                : <span className="badge home" title={`Logged in as ${email}`}>Home</span>}
-              <button className="link" onClick={logout}>Log out</button>
-            </>
-          ) : <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>}
-        </div>
-        <button className="helpbtn" aria-label="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => setHelp(h => !h)}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 9.2a2.9 2.9 0 1 1 4.1 2.6c-.8.4-1.3 1-1.3 1.9v.6" /><circle cx="12" cy="17.6" r=".6" /></svg>
-        </button>
-      </header>
-      {help && (
-        <section className="helpcard" id="helpcard" aria-label="Help">
-          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture, finding my stuff and doors that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
-          <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
-          <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
-          <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
-          {micOk && <p className="how">Or tap the mic and say it: <b>gloves, scarf and hat in the wardrobe</b>.</p>}
-          {email && !offline && <SetPassword />}
-          <button className="pill" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
-        </section>
-      )}
       <p className="signed">Made by Mimi with Claude</p>
-      {view?.ready && <EstateButton view={view} v={v} onError={() => say('Couldn’t load the estate. Try again?')} />}
 
       {tour && !curtain && (
-        <section className="tour" aria-label="Quick tour">
+        <section className="tour glass" aria-label="Quick tour">
           <h2>Quick tour</h2>
           <ul>
-            <li><WallIcon m="cut" />Walls: up, cutaway or down</li>
-            <li><HouseIcon level={0} />Floors: up and down</li>
-            <li><Sun size={22} />The dial turns and zooms</li>
-            <li><MoreIcon />Move, garden and the sun</li>
-            <li><PinIcon />Dots: where things are stored</li>
-            <li><PinPlusIcon />Drop a pin anywhere else</li>
+            <li><Ico n={WALL_ICON.cut} />Walls: up, cutaway or down</li>
+            <li><Ico n="home" /><span>Tap a floor on the little house<span className="ph">, or swipe it</span></span></li>
+            <li><Ico n="turnR" /><span>Turn the house<span className="lp"> and zoom</span><span className="ph">, pinch to zoom</span></span></li>
+            <li><Ico n="more" /><span>Drag, look, garden and the sun<span className="ph">, the estate, help and log in</span></span></li>
+            <li><Ico n="dots" />Dots: where things are stored</li>
+            <li><Ico n="pinPlus" />Drop a pin anywhere else</li>
           </ul>
           <button className="pill" onClick={endTour}>Got it</button>
         </section>
@@ -682,32 +682,32 @@ export default function App() {
       {placing ? (
         <div className="findbar placing-bar" role="status">
           <span className="banner">{placing.at ? 'Name your pin' : placing.carry ? 'Tap where it goes' : 'Tap where it is'}</span>
-          <button className="pill" onClick={cancelPin}>Cancel</button>
+          <button className="pill soft glass" onClick={cancelPin}>Cancel</button>
         </div>
       ) : (
         <div className="findbar">
-          {/* walls up hides the dots inside, so the button only looks on when they can show; a tap then cuts the walls away */}
-          <button className="pill tog" aria-pressed={dots && view?.walls !== 'up'} aria-label="Dots"
-            onClick={() => { if (view?.walls === 'up') { setDots(true); viewRef.current?.setWalls('cut'); } else setDots(d => !d); }}
-            title={view?.walls === 'up' ? 'Cut the walls away to show the dots' : 'Show the dots on the storage spots'}>
-            <PinIcon /><span className="lbl">Dots</span>
-          </button>
-          <button className="pill" aria-label="Drop a pin" onClick={() => startPin()} title="Drop a pin for a place that isn't a cupboard or a shelf">
-            <PinPlusIcon /><span className="lbl">Drop a pin</span>
-          </button>
-          <form className="search" onSubmit={e => { e.preventDefault(); onEnter(); }} role="search">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
+          <form className="search glass" onSubmit={e => { e.preventDefault(); onEnter(); }} role="search">
+            <Ico n="search" className="lens" />
             <input
               ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
               onFocus={() => { clearTimeout(blurT.current); setSearching(true); }} onBlur={leaveSearch}
               onKeyDown={e => { if (e.key === 'Escape') { if (query) setQuery(''); else inputRef.current?.blur(); } }}
-              placeholder={wide() ? 'Find, or add: boots → shoe rack' : 'Find, or add something'} aria-label="Find something, or add it with thing → place"
+              placeholder={wide() ? 'Find, or add: boots → shoe rack' : 'Find, or add'} aria-label="Find something, or add it with thing → place"
               autoComplete="off" enterKeyHint="go" spellCheck={false}
             />
             {query
-              ? <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>
-              : micBtn && <button type="button" className="clear mic" aria-label="Say where you put something" title="Say where you put something" onClick={startDictate}><MicIcon /></button>}
+              ? <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}><Ico n="x" /></button>
+              : micBtn && <button type="button" className="clear mic" aria-label="Say where you put something" title="Say where you put something" onClick={startDictate}><Ico n="mic" /></button>}
           </form>
+          {/* walls up hides the dots inside, so the button only looks on when they can show; a tap then cuts the walls away */}
+          <button className="round glass" aria-pressed={dots && view?.walls !== 'up'} aria-label="Dots"
+            onClick={() => { if (view?.walls === 'up') { setDots(true); viewRef.current?.setWalls('cut'); } else setDots(d => !d); }}
+            title={view?.walls === 'up' ? 'Cut the walls away to show the dots' : 'Show the dots on the storage spots'}>
+            <Ico n="dots" />
+          </button>
+          <button className="round glass" aria-label="Drop a pin" onClick={() => startPin()} title="Drop a pin for a place that isn't a cupboard or a shelf">
+            <Ico n="pinPlus" />
+          </button>
           {(typing || (searching && !spot)) && (
             <div className="results" onPointerDown={e => e.preventDefault()} onBlur={leaveSearch}>
               {!typing ? (
@@ -822,8 +822,43 @@ export default function App() {
         </div>
       )}
 
+      {/* top right: the castle estate, help and you (on a phone these three are in the bottom bar's ⋯) */}
+      <div className="topr">
+        {offline && <button className="offchip glass" onClick={offlineTap}><Ico n="offline" />Offline</button>}
+        {view?.ready && (
+          <button className={`round glass tb estate${est.on ? ' on' : ''}`} onClick={est.go} aria-busy={est.loading} aria-label={est.label}
+            title={est.on ? 'Back to our house' : 'See the castle estate round the house'}>
+            <Ico n={est.on ? 'home' : 'castle'} />
+          </button>
+        )}
+        <button className="round glass tb" aria-label="Help" title="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => { setAcct(false); setHelp(h => !h); }}>
+          <Ico n="help" />
+        </button>
+        {email
+          ? <button className="round glass tb you" aria-label={`Logged in as ${email}`} title={`Logged in as ${email}`} aria-expanded={acct} aria-controls="acct" onClick={() => { setHelp(false); setAcct(a => !a); }}>{initial}</button>
+          : <button className="round glass tb" aria-label="Log in" title="Log in (for people who live here)" onClick={() => setLoginOpen(true)}><Ico n="person" /></button>}
+      </div>
+      {est.loading && <p className="estate-load" role="status">{est.label}</p>}
+      {help && (
+        <section className="pop helpcard glass" id="helpcard" aria-label="Help" tabIndex={-1}>
+          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture, finding my stuff and doors that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
+          <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
+          <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom. Swipe the little house up or down to change floors.</p>
+          <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
+          {micOk && <p className="how">Or tap the mic and say it: <b>gloves, scarf and hat in the wardrobe</b>.</p>}
+          <button className="pill soft" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
+        </section>
+      )}
+      {acct && email && (
+        <section className="pop acct glass" id="acct" aria-label="Your login" tabIndex={-1}>
+          <p className="who">Logged in as <b>{email}</b></p>
+          {!offline && <SetPassword />}
+          <button className="pill soft" onClick={() => { setAcct(false); logout(); }}>Log out</button>
+        </section>
+      )}
+
       {placing?.at ? (
-        <NewPin key="new" where={where(NEW_PIN)} carry={items.find(i => i.id === placing.carry) ?? null} onSave={savePin} onCancel={cancelPin} />
+        <NewPin key="new" where={where(NEW_PIN)} floor={floorOf(meta[NEW_PIN])} carry={items.find(i => i.id === placing.carry) ?? null} onSave={savePin} onCancel={cancelPin} />
       ) : dictating ? (
         <DictateCard
           key={String(dictating.id)} listener={dictating} again={() => new Listener()}
@@ -833,7 +868,8 @@ export default function App() {
       ) : spot && !typing ? (
         <SpotCard
           key={spot.id}
-          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories} note={movedNote}
+          spot={spot} where={where(spot.id)} floor={floorOf(meta[spot.id])} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories} note={movedNote}
+          view={cardView} onView={setCardView}
           hidden={hiddenIds.has(spot.id)} mode={cardMode} onMode={setCardMode} editId={editId} onEditId={setEditId}
           editLend={editLend} borrowers={borrowers} onLend={(it, to) => lend(it, to)}
           onClose={close}
@@ -859,7 +895,20 @@ export default function App() {
         />
       )}
 
-      {view && <Wheel view={view} v={v} onUse={tour ? endTour : undefined} />}
+      {view && (
+        <>
+          <LittleHouse level={view.level} counts={floorCounts} onLevel={l => { v?.setLevel(l); if (tour) endTour(); }} />
+          <ViewBar view={view} v={v} onUse={tour ? endTour : undefined} extra={
+            <div className="mrows ph">
+              {view.ready && <button className="mrow go" onClick={est.go} aria-busy={est.loading}><Ico n={est.on ? 'home' : 'castle'} />{est.label}</button>}
+              <button className="mrow go" onClick={() => { setAcct(false); setHelp(true); }}><Ico n="help" />Help and the quick tour</button>
+              {email
+                ? <button className="mrow go" onClick={() => { setHelp(false); setAcct(true); }}><span className="you-dot" aria-hidden="true">{initial}</span>Logged in as {email}</button>
+                : <button className="mrow go" onClick={() => setLoginOpen(true)}><Ico n="person" />Log in</button>}
+            </div>
+          } />
+        </>
+      )}
       {LAB && <Lab v={v} ready={ready} appLook={view?.look} />}
 
       {curtain && (
@@ -884,131 +933,6 @@ export default function App() {
         </div>
       )}
     </div>
-  );
-}
-
-// Sims-style control wheel in the bottom-left corner (Mimi's sketch, Dec 3), Storybook look (round 2 kit):
-// no casing (Mimi, Dec 3), labels inside the buttons (button pass A): the walls button, the floor stepper, one white dial for turn + zoom with the
-// shutter sun as its hub, and ⋯ for the extras. Pop-outs are paper pills above it.
-// Little isometric room: walls up = closed box, cutaway = back walls tall + front walls low, down = all low.
-// Each face is [path, opacity]; the back faces are trimmed where the low front walls sit, so nothing overlaps.
-const FRONT_LOW: [string, number][] = [['M3 14.5L12 19V16.5L3 12z', .7], ['M12 19L21 14.5V12L12 16.5z', 1]];
-const FLOOR: [string, number] = ['M5.5 13.25L12 10l6.5 3.25L12 16.5z', .18];
-const WALL_ICON: Record<'up' | 'cut' | 'down', [string, number][]> = {
-  up: [['M3 5.5L12 1l9 4.5L12 10z', .35], ['M3 14.5L12 19V10L3 5.5z', .7], ['M12 19L21 14.5v-9L12 10z', 1]],
-  cut: [['M3 12l2.5 1.25L12 10V1L3 5.5z', .4], ['M12 10l6.5 3.25L21 12V5.5L12 1z', .55], FLOOR, ...FRONT_LOW],
-  down: [['M3 12l2.5 1.25L12 10V7.5z', .4], ['M12 10l6.5 3.25L21 12L12 7.5z', .55], FLOOR, ...FRONT_LOW],
-};
-const WallIcon = ({ m }: { m: 'up' | 'cut' | 'down' }) => (
-  <svg className="wall-ico" viewBox="0 0 24 20" aria-hidden="true">{WALL_ICON[m].map(([d, o]) => <path key={d} d={d} opacity={o} />)}</svg>
-);
-// which floor you're on: the lit floor is ink, floors above it hidden (dashed)
-const HouseIcon = ({ level }: { level: number }) => (
-  <svg className="house" viewBox="0 0 40 38" aria-hidden="true">
-    <path d="M3 16L20 3l17 13z" className={level === 2 ? 'on' : 'shown'} />
-    <rect x="7" y="16" width="26" height="10" className={level === 1 ? 'on' : level > 1 ? 'shown' : 'off'} />
-    <rect x="7" y="26" width="26" height="10" className={level === 0 ? 'on' : 'shown'} />
-  </svg>
-);
-const MoreIcon = () => (
-  <svg className="more-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" /></svg>
-);
-// The shutter sun (the one signature of the look): wavy ink rays on ochre, a small sun in the middle.
-// Built once as a path; used as the dial hub, the loading spinner and the sun-slider knob.
-function sunPath(rays: number, swirl = .32, hub = .2) {
-  const R = 50, r0 = R * hub, rm = R * .58, P = (a: number, r: number) => `${(50 + r * Math.cos(a)).toFixed(1)} ${(50 + r * Math.sin(a)).toFixed(1)}`;
-  let d = '';
-  for (let i = 0; i < rays; i += 2) {
-    const a0 = (i / rays) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / rays) * 2 * Math.PI - Math.PI / 2;
-    d += `M${P(a0, r0)}Q${P(a0 + swirl, rm)} ${P(a0, R)}A${R} ${R} 0 0 1 ${P(a1, R)}Q${P(a1 + swirl, rm)} ${P(a1, r0)}A${r0} ${r0} 0 0 0 ${P(a0, r0)}Z`;
-  }
-  return { d, r0 };
-}
-const SUN_BIG = sunPath(16), SUN_SMALL = sunPath(12), SUN_KNOB = sunPath(8, .2, .3);
-const sunSvg = (size: number, { d, r0 } = size > 40 ? SUN_BIG : SUN_SMALL) => {
-  const w = (2.2 * 100) / size;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 106 106"><circle cx="50" cy="50" r="50" fill="#d8a03a"/><path d="${d}" fill="#2e2622"/><circle cx="50" cy="50" r="${r0 + 1}" fill="#d8a03a" stroke="#2e2622" stroke-width="${w}"/><circle cx="50" cy="50" r="50" fill="none" stroke="#2e2622" stroke-width="${w * 1.2}"/></svg>`;
-};
-function Sun({ size, className = '' }: { size: number; className?: string }) {
-  const html = useMemo(() => sunSvg(size), [size]);
-  return <span className={`sun-mark ${className}`} style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />;
-}
-const SUN_KNOB_URL = `url("data:image/svg+xml,${encodeURIComponent(sunSvg(26, SUN_KNOB))}")`;
-
-const WALL_NAME = { up: 'up', cut: 'cutaway', down: 'down' } as const;
-const sunTime = (x: number) => {
-  const i = Math.min(Math.floor(x), SUNS.length - 2), h = Math.round(SUNS[i].hr + (SUNS[i + 1].hr - SUNS[i].hr) * (x - i));
-  return h === 12 ? '12 pm' : h > 12 ? `${h - 12} pm` : `${h} am`;
-};
-
-function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse?: () => void }) {
-  const [open, setOpen] = useState<'walls' | 'more' | null>(null);
-  useEffect(() => {   // a pop-out closes when you tap anywhere else
-    if (!open) return;
-    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.fly, .walls, .wmore')) setOpen(null); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(null); };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
-  }, [open]);
-  const what = view.level === 2 ? 'Roof' : 'Walls';
-  const flip = (w: 'walls' | 'more') => setOpen(o => (o === w ? null : w));
-  return (
-    <nav className="wheel" aria-label="View" onClickCapture={onUse}>
-      <button className="kr walls" aria-expanded={open === 'walls'} aria-label={`${what}: ${WALL_NAME[view.walls]}`} title={`${what} (Home / End)`} onClick={() => flip('walls')}>
-        <WallIcon m={view.walls} />{what}
-        <svg className="caret" viewBox="0 0 20 12" aria-hidden="true"><path d="M3 10l7-7 7 7" /></svg>
-      </button>
-      {open === 'walls' && (
-        <div className="fly walls-fly" role="group" aria-label={what}>
-          {(['up', 'cut', 'down'] as const).map(m => (
-            <button key={m} className="pill" aria-pressed={view.walls === m} onClick={() => { v?.setWalls(m); setOpen(null); }}>
-              <WallIcon m={m} />{what} {WALL_NAME[m]}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="floors" role="group" aria-label={`Floor: ${LEVELS[view.level]}`} title="Floors (Page Up / Page Down)">
-        <button aria-label="Floor up" disabled={view.level === 2} onClick={() => v?.setLevel(view.level + 1)}>
-          <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 10l7-7 7 7" /></svg>
-        </button>
-        <HouseIcon level={view.level} />
-        <span className="name" aria-hidden="true">{LEVELS[view.level]}</span>
-        <span className="sr" aria-live="polite">{LEVELS[view.level]}</span>
-        <button aria-label="Floor down" disabled={view.level === 0} onClick={() => v?.setLevel(view.level - 1)}>
-          <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 2l7 7 7-7" /></svg>
-        </button>
-      </div>
-
-      <div className="dial" role="group" aria-label="Camera">
-        <Sun size={30} className="hub" />
-        <button className="zin" aria-label="Zoom in" onClick={() => v?.zoom(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
-        <button className="zout" aria-label="Zoom out" onClick={() => v?.zoom(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
-        <button className="tl" aria-label="Turn left" onClick={() => v?.turn(-1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5A8 8 0 1 1 4.5 14" /><path d="M3.5 4v5h5" /></svg></button>
-        <button className="tr" aria-label="Turn right" onClick={() => v?.turn(1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6.5A8 8 0 1 0 19.5 14" /><path d="M20.5 4v5h-5" /></svg></button>
-      </div>
-
-      <button className="kr sm wmore" aria-expanded={open === 'more'} aria-label="More view options" onClick={() => flip('more')}><MoreIcon /></button>
-      {open === 'more' && (
-        <div className="fly more-fly">
-          <button className="pill" aria-pressed={view.move} onClick={() => v?.toggleMove()} title="Drag slides the view instead of spinning it (M)">
-            Move <small>{view.move ? 'drag slides' : 'drag spins'}</small>
-          </button>
-          <button className="pill" aria-pressed={view.look === 'blueprint'} onClick={() => v?.cycleLook()} title="Flip between the everyday ink look and the blueprint">
-            Look <small>{view.look}</small>
-          </button>
-          <button className="pill" aria-pressed={view.garden !== 'off'} onClick={() => v?.cycleGarden()}>
-            Garden <small>{{ all: 'all', ground: 'ground only', off: 'off' }[view.garden]}</small>
-          </button>
-          <label className="pill sun" style={{ '--knob': SUN_KNOB_URL } as CSSProperties}>
-            Sun
-            <input type="range" min={0} max={SUNS.length - 1} step={0.02} value={view.sun} onChange={e => v?.setSun(Number(e.target.value))} aria-valuetext={sunTime(view.sun)} />
-            <small>{sunTime(view.sun)}</small>
-          </label>
-        </div>
-      )}
-    </nav>
   );
 }
 
@@ -1105,49 +1029,24 @@ function SetPassword() {
 
 // ---------- find my stuff ----------
 // The castle estate round the house (Mimi, Dec 4): loads the first time you tap it, then glides up and out over
-// the whole walled lot. "Back home" glides back to the start view. No pill (Mimi): a castle sticker with its name
-// under it; the castle fills ochre from the ground up while it loads.
-const CASTLE = 'M6 42V22h4v-5h4v-5h4V7h12v5h4v5h4v5h4v20Z';
-const HOME = 'M7 42V23L24 9l17 14v19Z';
-function EstateButton({ view, v, onError }: { view: ViewState; v: HouseView | null; onError: () => void }) {
+// the whole walled lot. Tapping again ("Back home") glides back to the start view. A round castle button top right on
+// a laptop, a row in the bottom bar's ⋯ on a phone.
+function useEstate(view: ViewState | null, v: HouseView | null, onError: () => void) {
   const [pct, setPct] = useState(0);
-  const st = view.estate, loading = st === 'loading', on = st === 'on';
+  const st = view?.estate ?? 'off', loading = st === 'loading', on = st === 'on';
   const go = () => {
     if (!v || loading) return;
     if (on) { v.setEstate(false); return; }
     setPct(0);
     v.setEstate(true, f => setPct(f)).catch(() => onError());
   };
-  const shape = on ? HOME : CASTLE;
-  return (
-    <button className="estate-btn" onClick={go} aria-disabled={loading} aria-busy={loading}
-      title={on ? 'Back to our house' : 'See the castle estate round the house'}>
-      <svg viewBox="0 0 48 44" aria-hidden="true">
-        <clipPath id="estate-fill"><rect x="0" y={44 - 44 * pct} width="48" height={44 * pct} /></clipPath>
-        <path className="body" d={shape} />
-        {loading && <path className="load" d={shape} clipPath="url(#estate-fill)" />}
-        {on ? (
-          <path className="line" d="M20.5 42v-8h7v8M30 26h5v5h-5z" />
-        ) : (
-          <path className="line" d="M20.5 42v-6a3.5 3.5 0 0 1 7 0v6M12 25h4v5h-4zM32 25h4v5h-4zM22 13h4v5h-4z" />
-        )}
-      </svg>
-      <span className="lbl">{on ? 'Back home' : loading ? `Loading… ${Math.round(pct * 100)}%` : 'See the estate'}</span>
-    </button>
-  );
+  return { go, loading, on, label: on ? 'Back home' : loading ? `Loading the estate… ${Math.round(pct * 100)}%` : 'See the estate' };
 }
-
-const PinIcon = () => (
-  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" opacity=".35" /><circle cx="12" cy="12" r="3.6" /></svg>
-);
-const PinPlusIcon = () => (
-  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 21.5S3.5 14.9 3.5 10.2a6.5 6.5 0 0 1 11.6-4" /><circle cx="10" cy="10.2" r="2.2" /><path d="M18.5 9v8M14.5 13h8" /></svg>
-);
 
 // Dots on the storage spots, in the style of Mimi's cell model: a white dot with an ink outline in a soft halo.
 // They follow the house every frame it's drawn; React only re-renders when the list changes.
 // The open one is ink, your own pins have a dashed halo, search matches stay strong while the rest fade.
-function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean; out: number }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
+function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean; out: number; floor: FloorKey }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const { v } = p;
   useEffect(() => {
@@ -1177,7 +1076,7 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
         return (
           <button
             key={m.id} data-id={m.id} data-want={want ? '1' : '0'} hidden
-            className={`mk${sel ? ' sel' : ''}${hit ? ' hit' : ''}${dim ? ' dim' : ''}${m.mine ? ' mine' : ''}`}
+            className={`mk ${m.floor}${sel ? ' sel' : ''}${hit ? ' hit' : ''}${dim ? ' dim' : ''}${m.mine ? ' mine' : ''}`}
             aria-label={m.out ? `${m.label}, ${m.out} lent out` : m.label} aria-haspopup="menu" onClick={e => p.onPick(m.id, e.currentTarget)}
           >
             <i />
@@ -1191,8 +1090,11 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
 }
 
 type CardMode = 'list' | 'rename' | 'add';
+// The spot's card (Mimi's pick, Dec 4: the "Reminders" card): the spot's name big and bold in its floor's colour,
+// what's in it as a list or as pictures, and a row to add something. Tap a thing for its round menu.
 function SpotCard(p: {
-  spot: SpotDef; where: string; items: Item[]; hi: string | null; categories: string[]; hidden: boolean; note: (it: Item) => string | null;
+  spot: SpotDef; where: string; floor: FloorKey; items: Item[]; hi: string | null; categories: string[]; hidden: boolean; note: (it: Item) => string | null;
+  view: CardView; onView: (v: CardView) => void;
   mode: CardMode; onMode: (m: CardMode) => void; editId: string | null; onEditId: (id: string | null) => void;
   editLend: boolean; borrowers: string[]; onLend: (it: Item, to: string) => void;
   onClose: () => void; onRename: (name: string) => void; onRemovePin: () => void; onShowDot: () => void; onAdd: (name: string) => void;
@@ -1208,8 +1110,21 @@ function SpotCard(p: {
   useEffect(() => { if (naming) { named.current = false; setName(p.spot.label); } }, [naming, p.spot.label]);
   useEffect(() => { if (p.mode === 'add') { addRef.current?.focus(); p.onMode('list'); } }, [p.mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveName = () => { if (named.current) return; named.current = true; p.onMode('list'); const n = name.trim(); if (n !== p.spot.label) p.onRename(n); };
+  const editor = (it: Item) => (p.editLend
+    ? <LendEditor it={it} names={p.borrowers} onDone={to => { p.onEditId(null); if (to) p.onLend(it, to); }} />
+    : <ThingEditor it={it} categories={p.categories} onDone={patch => { p.onEditId(null); if (patch) p.onEdit(it.id, patch); }} />);
+  const editing = p.items.find(i => i.id === p.editId);
+  const found = p.items.find(i => i.id === p.hi);
+  const rowClass = (it: Item) => `${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}${it.lentTo ? ' lent' : ''}`;
+  const what = (it: Item) => `${it.name}${it.id === p.hi ? ', found' : ''}${it.lentTo ? `, lent to ${it.lentTo}` : ''}: move, edit or throw out`;
+  // "Found it. Clothes. Mimi moved it here 3 h ago, from Stair cupboard"
+  const meta = (it: Item) => {
+    const bits = [it.category, p.note(it)].filter(Boolean).join('. '), hi = it.id === p.hi;
+    return (hi || bits) ? <small className="meta">{hi && <b className="found">Found it.</b>}{hi && bits ? ' ' : ''}{bits}</small> : null;
+  };
+  const tint = { '--tint': `var(--${p.floor})`, '--tint-t': `var(--${p.floor}-t)` } as CSSProperties;
   return (
-    <section className="card" aria-label={p.spot.label}>
+    <section className="card glass" aria-label={p.spot.label} style={tint}>
       <div className="grab" aria-hidden="true" />
       <div className="head">
         {naming ? (
@@ -1224,34 +1139,51 @@ function SpotCard(p: {
           </div>
         )}
         <div className="tools">
-          {!naming && <button className="iconbtn" aria-label={`Rename ${p.spot.label}`} title="Rename" onClick={() => p.onMode('rename')}><PenIcon /></button>}
-          <button className="iconbtn" aria-label="Close" onClick={p.onClose}>×</button>
+          {!naming && p.items.length > 0 && (
+            <div className="vt" role="group" aria-label="Show as">
+              <button aria-pressed={p.view === 'list'} aria-label="List" title="List" onClick={() => p.onView('list')}><Ico n="list" /></button>
+              <button aria-pressed={p.view === 'pics'} aria-label="Pictures" title="Pictures" onClick={() => p.onView('pics')}><Ico n="grid" /></button>
+            </div>
+          )}
+          {!naming && <button className="iconbtn" aria-label={`Rename ${p.spot.label}`} title="Rename" onClick={() => p.onMode('rename')}><Ico n="pen" /></button>}
+          <button className="iconbtn" aria-label="Close" title="Close" onClick={p.onClose}><Ico n="x" /></button>
         </div>
       </div>
-      {p.items.length ? (
+      {!p.items.length ? <p className="empty">Nothing here yet.</p> : p.view === 'pics' ? (
+        <>
+          <ul className="tiles">
+            {p.items.map(it => (
+              <li key={it.id} className={rowClass(it)}>
+                <button className="tile" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={what(it)}>
+                  <Pic it={it} big />
+                  <span className="nm">{it.name}</span>
+                  {it.id === p.hi ? <span className="bd">found</span> : it.lentTo ? <span className="bd lent">lent</span> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {editing ? <div className="tile-edit">{editor(editing)}</div>
+            : found && (() => { const n = [found.category, p.note(found)].filter(Boolean).join('. '); return n && <p className="note"><b>{found.name}:</b> {n}</p>; })()}
+        </>
+      ) : (
         <ul className="things">
           {p.items.map(it => (
-            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}${it.lentTo ? ' lent' : ''}`}>
-              {p.editId === it.id && p.editLend ? (
-                <LendEditor it={it} names={p.borrowers} onDone={to => { p.onEditId(null); if (to) p.onLend(it, to); }} />
-              ) : p.editId === it.id ? (
-                <ThingEditor it={it} categories={p.categories} onDone={patch => { p.onEditId(null); if (patch) p.onEdit(it.id, patch); }} />
-              ) : (
-                <button className="thing" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={`${it.name}: move, edit or throw out`}>
-                  <span className="name">{it.name}</span>
-                  {it.category && <em className="tag">{it.category}</em>}
-                  {it.id === p.hi && <span className="found">found</span>}
-                  <span className="chev" aria-hidden="true">⋯</span>
-                  {(() => { const n = p.note(it); return n && <small className="meta">{n}</small>; })()}
+            <li key={it.id} className={rowClass(it)}>
+              {p.editId === it.id ? editor(it) : (
+                <button className="thing" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={what(it)}>
+                  <Pic it={it} />
+                  <span className="txt"><span className="name">{it.name}</span>{meta(it)}</span>
+                  <Ico n="more" className="chev" />
                 </button>
               )}
             </li>
           ))}
         </ul>
-      ) : <p className="empty">Nothing here yet.</p>}
+      )}
       <form className="addhere" onSubmit={e => { e.preventDefault(); if (text.trim()) { p.onAdd(text.trim()); setText(''); } }}>
+        <span className="pl" aria-hidden="true"><Ico n="plus" /></span>
         <input ref={addRef} value={text} onChange={e => setText(e.target.value)} placeholder="Add something here" aria-label={`Add something to ${p.spot.label}`} enterKeyHint="done" maxLength={200} />
-        <button className="pill" disabled={!text.trim()}>Add</button>
+        {text.trim() && <button className="pill sm">Add</button>}
       </form>
       {p.spot.mine ? (
         <div className="foot">
@@ -1264,6 +1196,12 @@ function SpotCard(p: {
       ) : null}
     </section>
   );
+}
+
+// a thing's picture: an emoji from its name or category, else its first letter
+function Pic({ it, big }: { it: Item; big?: boolean }) {
+  const e = pictureFor(it.name, it.category);
+  return <span className={`pic${big ? ' big' : ''}${e ? '' : ' letter'}`} aria-hidden="true">{e ?? ([...it.name.trim()][0] ?? '?').toUpperCase()}</span>;
 }
 
 // "Edit" in a thing's menu: its name and its category
@@ -1311,15 +1249,15 @@ function LendEditor(p: { it: Item; names: string[]; onDone: (to: string | null) 
 
 // after tapping the house in "Drop a pin": name the place, and optionally the first thing in it
 // (or, from a thing's "Move to › A new pin", the thing that's moving there)
-function NewPin(p: { where: string; carry: Item | null; onSave: (name: string, first: string) => void; onCancel: () => void }) {
+function NewPin(p: { where: string; floor: FloorKey; carry: Item | null; onSave: (name: string, first: string) => void; onCancel: () => void }) {
   const [name, setName] = useState('');
   const [first, setFirst] = useState('');
   return (
-    <section className="card" aria-label="New pin">
+    <section className="card glass" aria-label="New pin" style={{ '--tint': `var(--${p.floor})`, '--tint-t': `var(--${p.floor}-t)` } as CSSProperties}>
       <div className="grab" aria-hidden="true" />
       <div className="head">
         <div><h2>New pin</h2><p className="sub">{capital(p.where)}. Tap the house again to move it.</p></div>
-        <div className="tools"><button className="iconbtn" aria-label="Cancel" onClick={p.onCancel}>×</button></div>
+        <div className="tools"><button className="iconbtn" aria-label="Cancel" title="Cancel" onClick={p.onCancel}><Ico n="x" /></button></div>
       </div>
       <form className="editor newpin" onSubmit={e => { e.preventDefault(); if (name.trim()) p.onSave(capital(name.trim()), first); }}>
         <label><span>What’s this place?</span><input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Behind the sofa" maxLength={80} /></label>
@@ -1334,10 +1272,6 @@ function NewPin(p: { where: string; carry: Item | null; onSave: (name: string, f
     </section>
   );
 }
-
-const PenIcon = () => (
-  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z" /><path d="M13.5 7l3 3" /></svg>
-);
 
 // "Hall, ground floor", "Attic", "Garden"
 const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];

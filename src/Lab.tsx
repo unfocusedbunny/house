@@ -37,7 +37,7 @@ export default function Lab({ v, ready, appLook }: { v: HouseView | null; ready:
   const tweak = (k: keyof Look, val: number | string) => put({ ...look, [k]: val });
   const style = styleOf(look);
 
-  // the Look button in the wheel changed it: follow along
+  // the Look switch in the bottom bar's ⋯ changed it: follow along
   useEffect(() => { if (v) setLookState(v.getLook()); }, [v, appLook]);
 
   useEffect(() => {
