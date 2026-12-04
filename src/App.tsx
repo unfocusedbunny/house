@@ -1084,10 +1084,13 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
     };
     draw();
     redrawTether = draw;
+    const settle = (e: AnimationEvent) => { if ((e.target as HTMLElement).classList?.contains('card')) draw(); };   // a card done popping in
+    document.addEventListener('animationend', settle);
     // nothing to show (dots off, nothing open or found): no work per frame, and no wall check either
-    if (!p.dots && !p.sel && !p.hits?.size) return () => { if (redrawTether === draw) redrawTether = null; };
+    const off = () => { document.removeEventListener('animationend', settle); if (redrawTether === draw) redrawTether = null; };
+    if (!p.dots && !p.sel && !p.hits?.size) return off;
     v.onFrame = draw;
-    return () => { if (v.onFrame === draw) v.onFrame = undefined; if (redrawTether === draw) redrawTether = null; };
+    return () => { if (v.onFrame === draw) v.onFrame = undefined; off(); };
   }, [v, p.list, p.sel, p.hits, p.dots]);
   const selFloor = p.list.find(m => m.id === p.sel)?.floor ?? 'ground';
   return (
@@ -1125,15 +1128,25 @@ function useCardDrag() {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => redrawTether?.());   // list to pictures, a thing added: the line follows the new edge
+    // list to pictures, a thing added: keep a dragged card on screen, and the line follows the new edge
+    const ro = new ResizeObserver(() => {
+      const o = off.current;
+      if (o.x || o.y) {
+        const r = el.getBoundingClientRect(), m = 8;
+        const y = o.y + Math.max(m - r.top, Math.min(0, window.innerHeight - m - r.bottom));   // (if it's taller than the window, its top stays on)
+        const x = o.x + Math.max(m - r.left, Math.min(0, window.innerWidth - m - r.right));
+        if (x !== o.x || y !== o.y) { off.current = { x, y }; el.style.translate = `${x}px ${y}px`; }
+      }
+      redrawTether?.();
+    });
     ro.observe(el);
-    const reset = () => { off.current = { x: 0, y: 0 }; el.style.translate = ''; redrawTether?.(); };
+    const reset = () => { grab.current = null; el.classList.remove('dragging'); off.current = { x: 0, y: 0 }; el.style.translate = ''; redrawTether?.(); };
     window.addEventListener('resize', reset);
     return () => { ro.disconnect(); window.removeEventListener('resize', reset); };
   }, []);
   return {
     ref,
-    onAnimationEnd: () => redrawTether?.(),
+    'data-drag': '',
     onPointerDown: (e: RPointerEvent<HTMLElement>) => {
       const t = e.target as HTMLElement;
       if (!wide() || e.button !== 0 || !t.closest('.head, .grab') || t.closest('button, input, select, textarea, a, form')) return;
