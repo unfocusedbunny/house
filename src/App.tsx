@@ -92,6 +92,9 @@ export default function App() {
     document.addEventListener('pointerdown', close);
     return () => document.removeEventListener('pointerdown', close);
   }, [help, acct]);   // (Escape: see escRef, so it closes only the card on top)
+  // opened (also from a row in the phone's ⋯ sheet): focus goes into it, so the keyboard and screen readers follow
+  useEffect(() => { if (help) document.getElementById('helpcard')?.focus(); }, [help]);
+  useEffect(() => { if (acct) document.getElementById('acct')?.focus(); }, [acct]);
   const endTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* private mode: it just shows again next time */ } };
 
   useEffect(() => store.subscribe(setItems), [store]);
@@ -659,40 +662,6 @@ export default function App() {
         />
       )}
 
-      {/* top right: the castle estate, help and you (on a phone these three are in the bottom bar's ⋯) */}
-      <div className="topr">
-        {offline && <button className="offchip glass" onClick={offlineTap}><Ico n="offline" />Offline</button>}
-        {view?.ready && (
-          <button className="round glass tb estate" onClick={est.go} aria-pressed={est.on} aria-busy={est.loading} aria-label={est.label}
-            title={est.on ? 'Back to our house' : 'See the castle estate round the house'}>
-            <Ico n={est.on ? 'home' : 'castle'} />
-          </button>
-        )}
-        <button className="round glass tb" aria-label="Help" title="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => { setAcct(false); setHelp(h => !h); }}>
-          <Ico n="help" />
-        </button>
-        {email
-          ? <button className="round glass tb you" aria-label={`Logged in as ${email}`} title={`Logged in as ${email}`} aria-expanded={acct} aria-controls="acct" onClick={() => { setHelp(false); setAcct(a => !a); }}>{initial}</button>
-          : <button className="round glass tb" aria-label="Log in" title="Log in (for people who live here)" onClick={() => setLoginOpen(true)}><Ico n="person" /></button>}
-      </div>
-      {est.loading && <p className="estate-load" role="status">{est.label}</p>}
-      {help && (
-        <section className="pop helpcard glass" id="helpcard" aria-label="Help">
-          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture, finding my stuff and doors that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
-          <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
-          <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom. Swipe the little house up or down to change floors.</p>
-          <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
-          {micOk && <p className="how">Or tap the mic and say it: <b>gloves, scarf and hat in the wardrobe</b>.</p>}
-          <button className="pill soft" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
-        </section>
-      )}
-      {acct && email && (
-        <section className="pop acct glass" id="acct" aria-label="Your login">
-          <p className="who">Logged in as <b>{email}</b></p>
-          {!offline && <SetPassword />}
-          <button className="pill soft" onClick={() => { setAcct(false); logout(); }}>Log out</button>
-        </section>
-      )}
       <p className="signed">Made by Mimi with Claude</p>
 
       {tour && !curtain && (
@@ -851,6 +820,41 @@ export default function App() {
             </div>
           )}
         </div>
+      )}
+
+      {/* top right: the castle estate, help and you (on a phone these three are in the bottom bar's ⋯) */}
+      <div className="topr">
+        {offline && <button className="offchip glass" onClick={offlineTap}><Ico n="offline" />Offline</button>}
+        {view?.ready && (
+          <button className={`round glass tb estate${est.on ? ' on' : ''}`} onClick={est.go} aria-busy={est.loading} aria-label={est.label}
+            title={est.on ? 'Back to our house' : 'See the castle estate round the house'}>
+            <Ico n={est.on ? 'home' : 'castle'} />
+          </button>
+        )}
+        <button className="round glass tb" aria-label="Help" title="Help" aria-expanded={help} aria-controls="helpcard" onClick={() => { setAcct(false); setHelp(h => !h); }}>
+          <Ico n="help" />
+        </button>
+        {email
+          ? <button className="round glass tb you" aria-label={`Logged in as ${email}`} title={`Logged in as ${email}`} aria-expanded={acct} aria-controls="acct" onClick={() => { setHelp(false); setAcct(a => !a); }}>{initial}</button>
+          : <button className="round glass tb" aria-label="Log in" title="Log in (for people who live here)" onClick={() => setLoginOpen(true)}><Ico n="person" /></button>}
+      </div>
+      {est.loading && <p className="estate-load" role="status">{est.label}</p>}
+      {help && (
+        <section className="pop helpcard glass" id="helpcard" aria-label="Help" tabIndex={-1}>
+          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture, finding my stuff and doors that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
+          <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
+          <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom. Swipe the little house up or down to change floors.</p>
+          <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
+          {micOk && <p className="how">Or tap the mic and say it: <b>gloves, scarf and hat in the wardrobe</b>.</p>}
+          <button className="pill soft" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
+        </section>
+      )}
+      {acct && email && (
+        <section className="pop acct glass" id="acct" aria-label="Your login" tabIndex={-1}>
+          <p className="who">Logged in as <b>{email}</b></p>
+          {!offline && <SetPassword />}
+          <button className="pill soft" onClick={() => { setAcct(false); logout(); }}>Log out</button>
+        </section>
       )}
 
       {placing?.at ? (

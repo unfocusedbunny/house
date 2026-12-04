@@ -81,13 +81,15 @@ function Seg<T extends string>(p: { label: string; value: T; opts: [T, ReactNode
 /** The bar along the bottom. `extra`: rows for the ⋯ sheet that only a phone needs (the estate, help, your login). */
 export function ViewBar({ view, v, extra, onUse }: { view: ViewState; v: HouseView | null; extra?: ReactNode; onUse?: () => void }) {
   const [more, setMore] = useState(false);
+  const moreBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {   // the ⋯ sheet closes when you tap anywhere else
     if (!more) return;
     const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.vmore, .vbar .more')) setMore(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMore(false); };
+    // Escape closes only the sheet (not the card behind it), and puts you back on ⋯
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setMore(false); moreBtn.current?.focus(); } };
     document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc, true); };
   }, [more]);
   const what = view.level === 2 ? 'Roof' : 'Walls';
   const next = WALLS[(WALLS.indexOf(view.walls) + 1) % 3];
@@ -107,7 +109,7 @@ export function ViewBar({ view, v, extra, onUse }: { view: ViewState; v: HouseVi
         <button className="b zoomer" aria-label="Zoom out" title="Zoom out (−)" onClick={() => v?.zoom(-1)}><Ico n="minus" /></button>
         <button className="b zoomer" aria-label="Zoom in" title="Zoom in (+)" onClick={() => v?.zoom(1)}><Ico n="plus" /></button>
         <span className="vr" />
-        <button className="b more" aria-label="More" title="More" aria-expanded={more} aria-controls="vmore" onClick={() => setMore(m => !m)}><Ico n="more" /></button>
+        <button ref={moreBtn} className="b more" aria-label="More" title="More" aria-expanded={more} aria-controls="vmore" onClick={() => setMore(m => !m)}><Ico n="more" /></button>
       </nav>
       {more && (
         <div className="vmore glass" id="vmore" onClick={e => { if ((e.target as HTMLElement).closest('.go')) setMore(false); }}>
@@ -146,6 +148,7 @@ export function LittleHouse({ level, counts, onLevel }: { level: Level; counts: 
   // a swipe moves one floor; the tap that ends it doesn't count as a tap too
   const onDown = (e: RPointerEvent) => { start.current = e.clientY; swiped.current = false; };
   const onMove = (e: RPointerEvent) => {
+    if (!e.buttons) { start.current = null; return; }   // (pressed, dragged off and let go outside: no swipe on the next hover)
     if (start.current === null || swiped.current) return;
     const dy = e.clientY - start.current;
     if (Math.abs(dy) > 22) { swiped.current = true; go(level + (dy < 0 ? 1 : -1)); }

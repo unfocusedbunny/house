@@ -21,8 +21,8 @@
   --ground-t: #3f6a96; --up-t: #8f6210; --attic-t: #a24a33; --garden-t: #3d7530;
   --tint: var(--ground); --tint-t: var(--ground-t);   /* the floor of what's open */
   --red: #c0392b; --focus: #1f6feb; --sky: #c9d3dc;
-  --glass: rgba(248, 248, 250, .76); --glass-edge: rgba(255, 255, 255, .7); --blur: blur(28px) saturate(1.7);
-  --card-bg: rgba(255, 255, 255, .86);
+  --glass: rgba(249, 249, 251, .86); --glass-edge: rgba(255, 255, 255, .7); --blur: blur(28px) saturate(1.7);
+  --card-bg: rgba(255, 255, 255, .9);
   --float: 0 8px 32px rgba(30, 40, 60, .16), 0 1px 2px rgba(30, 40, 60, .08);
   /* emoji in names (Mimi, Dec 4): the phone's own colour emoji, never a black-and-white text one */
   --emoji: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
@@ -30,6 +30,7 @@
   --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px);
   /* the old storybook kit, still used by the line lab (branch previews only) */
   --ink: #2e2622; --paper: #fff; --ochre: #d8a03a; --muted: #5d5550; --line: #d6d0c8; --display: Georgia, serif;
+  --gap: 14px; --stroke: 2.5px; --shadow: 0 3px 0 var(--ink);
 }
 /* phones and tablets: near-solid white, no blur */
 @media (hover: none), (max-width: 819px) { :root { --glass: rgba(250, 250, 252, .97); --blur: none; --card-bg: rgba(255, 255, 255, .98); } }
@@ -57,7 +58,7 @@ svg { flex: none; }
 .round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; padding: 0; color: var(--ico); flex: none; transition: transform 90ms; }
 .round:hover { background: rgba(255, 255, 255, .92); }
 .round:active { transform: scale(.94); }
-.round[aria-pressed=true], .round[aria-expanded=true] { background: var(--dark); color: #fff; border-color: transparent; }
+.round[aria-pressed=true], .round[aria-expanded=true], .round.on { background: var(--dark); color: #fff; border-color: transparent; }
 .round.you { font: 600 17px/1 var(--ui); color: var(--l1); }
 .round.you[aria-expanded=true] { color: #fff; }
 .pill { min-height: 44px; padding: 0 18px; border-radius: 22px; border: 0; background: var(--l1); color: #fff; font: 600 15px/1 var(--ui);
@@ -133,8 +134,9 @@ svg { flex: none; }
   background: var(--dark); color: #fff; font: 500 13px var(--ui); font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
 /* the help card and your login: under their buttons */
 .pop { position: absolute; z-index: 6; top: calc(72px + var(--st)); right: calc(16px + var(--sr)); width: min(360px, calc(100% - 32px));
-  border-radius: 18px; padding: 14px 16px 16px; max-height: calc(100% - 100px - var(--st)); overflow: auto; overscroll-behavior: contain;
+  border-radius: 18px; padding: 14px 16px 16px; max-height: calc(100% - 72px - 84px - var(--st) - var(--sb)); overflow: auto; overscroll-behavior: contain;
   animation: pop .16s ease-out; transform-origin: top right; }
+.pop:focus { outline: none; }
 .pop p { margin: 0 0 10px; }
 .pop .about { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--sep); }
 .pop .keys, .pop .touch, .pop .how { color: var(--l2); font-size: 13px; }
@@ -145,7 +147,7 @@ svg { flex: none; }
 @media (hover: hover) { .pop .touch { display: none; } }
 .signed { position: absolute; z-index: 2; right: calc(20px + var(--sr)); bottom: calc(18px + var(--sb)); margin: 0; font: 400 14px/1.6 var(--hand); color: var(--ico); pointer-events: none; }
 /* a laptop too narrow for the bar and the credit side by side: the credit goes up under the buttons */
-@media (min-width: 820px) and (max-width: 1159px) { .signed { bottom: auto; top: calc(68px + var(--st)); } }
+@media (min-width: 820px) and (max-width: 1159px) { .signed { bottom: auto; top: calc(68px + var(--st)); } .has-spot .signed { display: none; } }
 
 /* ---------- bottom: the view bar and its ⋯ sheet ---------- */
 .vbar { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); bottom: calc(16px + var(--sb)); display: flex; align-items: center; gap: 2px;
@@ -188,14 +190,14 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 /* each storey is a button the full width of the house and its count; the ground one takes in the garden strip */
 .lh-pic .z { position: absolute; left: -10px; right: -12px; border: 0; background: none; padding: 0; border-radius: 10px; }
 .lh-pic .z:hover { background: rgba(118, 118, 128, .1); }
-.lh-pic .z.attic { top: -10px; height: calc(23px * var(--k) + 10px); }
-.lh-pic .z.up { top: calc(23px * var(--k)); height: calc(20px * var(--k)); }
-.lh-pic .z.ground { top: calc(43px * var(--k)); height: calc(30px * var(--k) + 6px); }
+.lh-pic .z.attic { top: -10px; height: calc(20px * var(--k) + 10px); }
+.lh-pic .z.up { top: calc(20px * var(--k)); height: calc(26px * var(--k)); }
+.lh-pic .z.ground { top: calc(46px * var(--k)); height: calc(27px * var(--k) + 6px); }
 .lh-pic .n { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font: 600 13px/1 var(--ui); font-variant-numeric: tabular-nums; }
 .lh-pic .z.attic .n { top: calc(10px + 12.5px * var(--k)); color: var(--attic-t); }
-.lh-pic .z.up .n { color: var(--up-t); }
-.lh-pic .z.ground .n { top: calc(10px * var(--k)); color: var(--ground-t); }
-.lh-pic .z.ground .n.g { top: calc(24.5px * var(--k)); color: var(--garden-t); }
+.lh-pic .z.up .n { top: calc(13px * var(--k)); color: var(--up-t); }
+.lh-pic .z.ground .n { top: calc(7px * var(--k)); color: var(--ground-t); }
+.lh-pic .z.ground .n.g { top: calc(21.5px * var(--k)); color: var(--garden-t); }
 .lh-pic .z[aria-pressed=true] .n:not(.g) { font-weight: 800; }
 .lhouse .cap { font: 600 13px/1.2 var(--ui); color: var(--ground-t); }
 .lhouse[data-f=up] .cap { color: var(--up-t); }
@@ -238,7 +240,7 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 @keyframes halo { from { box-shadow: 0 0 0 0 var(--halo); } to { box-shadow: 0 0 0 12px transparent; } }
 
 /* ---------- the card (Mimi's pick: the "Reminders" card): on the right on a laptop, above the bar on a phone ---------- */
-.card { position: absolute; z-index: 4; top: calc(76px + var(--st)); right: calc(16px + var(--sr)); width: 360px; max-height: calc(100% - 76px - 64px - var(--st) - var(--sb));
+.card { position: absolute; z-index: 4; top: calc(76px + var(--st)); right: calc(16px + var(--sr)); width: 360px; max-height: calc(100% - 76px - 84px - var(--st) - var(--sb));
   overflow: auto; overscroll-behavior: contain; border-radius: 22px; padding: 14px 16px 12px; animation: pop .18s ease-out; transform-origin: top right; }
 .card.glass { background: var(--card-bg); }
 .card .grab { display: none; }
@@ -294,7 +296,7 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 .addhere input { flex: 1; min-height: 44px; border: 0; outline: 0; background: none; padding: 0; font: 400 17px var(--ui); color: var(--l1); }
 .addhere input::placeholder { color: var(--tint-t); }
 .addhere:focus-within .pl { border-style: solid; background: color-mix(in srgb, var(--tint) 12%, #fff); }
-.addhere:focus-within input::placeholder { color: var(--l3); }
+.addhere:focus-within input::placeholder { color: var(--l2); }
 .card .foot { margin-top: 8px; border-top: 1px solid var(--sep); padding-top: 2px; }
 .card .foot .hint { margin: 8px 0 0; font-size: 13px; }
 /* editing a thing, lending it, naming a pin */
@@ -398,16 +400,16 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
   .vbar { left: auto; right: calc(12px + var(--sr)); transform: none; bottom: calc(12px + var(--sb)); height: 56px; border-radius: 28px; gap: 0; }
   .vbar .b { width: 44px; height: 44px; border-radius: 22px; }
   .vbar .vr, .vbar .walls-seg, .vbar .zoomer { display: none; }
+  .vmore .seg button { height: 44px; border-radius: 22px; }
+  .vmore .seg { border-radius: 25px; }
   .walls-one { display: grid !important; }
   .vmore { left: auto; right: calc(12px + var(--sr)); margin: 0; bottom: calc(78px + var(--sb)); width: min(340px, calc(100% - 24px - var(--sl) - var(--sr)));
     max-height: calc(100% - var(--st) - var(--sb) - 150px); overflow: auto; transform-origin: bottom right; }
   .lhouse { --k: 1; left: calc(12px + var(--sl)); bottom: calc(12px + var(--sb)); padding: 9px 10px 8px 9px; border-radius: 20px; }
   .lhouse .cap { display: none; }
-  /* a card open: the little house shrinks to a picture of the floor you're on, so the card has the room */
-  .has-spot .lhouse { --k: .58; padding: 6px 7px; }
-  .has-spot .lh-pic { width: calc(82px * var(--k)); }
-  .has-spot .lh-pic .n { display: none; }
-  .has-spot .lh-pic .z { left: -7px; right: -7px; }
+  /* a card open: the little house steps aside (too small to tap beside the card; the card's title, in its floor's
+     colour, says the floor) */
+  .has-spot .lhouse { display: none; }
   .card { top: auto; left: calc(12px + var(--sl)); right: calc(12px + var(--sr)); bottom: calc(80px + var(--sb)); width: auto; max-height: min(46vh, 400px);
     padding: 6px 16px 10px; animation: up .22s ease-out; }
   .card .grab { display: block; width: 36px; height: 5px; border-radius: 3px; background: rgba(60, 60, 67, .25); margin: 0 auto 8px; }
@@ -422,8 +424,8 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
   .lhouse .cap { display: none; }
   .tour { top: calc(72px + var(--st)); bottom: auto; max-height: calc(100% - 90px - var(--st)); overflow: auto; }
   .toast { bottom: auto; top: calc(var(--st) + 72px); }
-  .vmore { max-height: calc(100% - 100px); overflow: auto; }
 }
+@media (max-height: 520px) and (min-width: 820px) { .vmore { max-height: calc(100% - 100px); overflow: auto; } }
 /* ---------- very narrow phones ---------- */
 @media (max-width: 359px) {
   .findbar .round, .vbar .b { width: 40px; height: 40px; }
