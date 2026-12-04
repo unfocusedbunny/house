@@ -9,6 +9,12 @@
       "name": "garden",
       "file": "garden-8fa17283.glb",
       "bytes": 599612
+    },
+    {
+      "name": "estate",
+      "file": "estate-6d97a618.glb",
+      "bytes": 195740,
+      "lazy": true
     }
   ]
 }

@@ -502,6 +502,7 @@ export default function App() {
         </section>
       )}
       <p className="signed">Made by Mimi with Claude</p>
+      {view?.ready && <EstateButton view={view} v={v} onError={() => say('Couldn’t load the estate. Try again?')} />}
 
       {tour && !curtain && (
         <section className="tour" aria-label="Quick tour">
@@ -867,6 +868,34 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
 
 
 // ---------- find my stuff ----------
+// The castle estate round the house (Mimi, Dec 4): loads the first time you tap it, then glides up and out over
+// the whole walled lot. "Back home" glides back to the start view.
+function EstateButton({ view, v, onError }: { view: ViewState; v: HouseView | null; onError: () => void }) {
+  const [pct, setPct] = useState(0);
+  const st = view.estate;
+  const go = () => {
+    if (!v || st === 'loading') return;
+    if (st === 'on') { v.setEstate(false); return; }
+    setPct(0);
+    v.setEstate(true, f => setPct(f)).catch(() => onError());
+  };
+  return (
+    <button className="pill estate-btn" onClick={go} aria-disabled={st === 'loading'} aria-busy={st === 'loading'}
+      style={{ '--p': st === 'loading' ? pct : 0 } as CSSProperties}
+      title={st === 'on' ? 'Back to our house' : 'See the castle estate round the house'}>
+      {st === 'on' ? <HomeIcon /> : <CastleIcon />}
+      {st === 'on' ? 'Back home' : st === 'loading' ? `Loading… ${Math.round(pct * 100)}%` : 'See the estate'}
+    </button>
+  );
+}
+// a stepped gable, like the Schloss's
+const CastleIcon = () => (
+  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5V12h2V9.5h2.2V7h2.1V4.5h4.4V7h2.1v2.5h2.2V12h2v8.5Z" /><path d="M10.2 20.5v-4.2a1.8 1.8 0 0 1 3.6 0v4.2" /></svg>
+);
+const HomeIcon = () => (
+  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 9.5v11h13v-11" /><path d="M10 20.5v-5h4v5" /></svg>
+);
+
 const PinIcon = () => (
   <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" opacity=".35" /><circle cx="12" cy="12" r="3.6" /></svg>
 );

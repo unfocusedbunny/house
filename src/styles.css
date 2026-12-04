@@ -88,6 +88,12 @@ svg { flex: none; }
 @media (hover: none) { .helpcard .keys { display: none; } }
 @media (hover: hover) { .helpcard .touch { display: none; } }
 .signed { position: absolute; z-index: 2; right: calc(16px + var(--sr)); bottom: calc(12px + var(--sb)); margin: 0; font: 400 15px/1.6 var(--hand); color: var(--ink); pointer-events: none; }
+/* the castle estate: bottom right, over the credit; fills ochre while it loads */
+.estate-btn { position: absolute; z-index: 3; right: calc(16px + var(--sr)); bottom: calc(50px + var(--sb));
+  background: linear-gradient(90deg, var(--ochre) calc(var(--p, 0) * 100%), var(--paper) 0); }
+.estate-btn:hover { background: linear-gradient(90deg, var(--ochre) calc(var(--p, 0) * 100%), var(--paper-2) 0); }
+.estate-btn[aria-busy=true] { cursor: progress; font-variant-numeric: tabular-nums; }
+.has-spot .estate-btn { display: none; }
 
 /* ---------- quick tour (first visit) ---------- */
 .tour { position: absolute; z-index: 5; left: calc(12px + var(--sl)); bottom: calc(232px + var(--sb)); width: 270px; padding: 14px 16px 16px;
@@ -306,6 +312,8 @@ svg { flex: none; }
     padding: 8px 16px calc(14px + var(--sb)) 18px; animation: up .22s ease-out; }
   .card .grab { display: block; width: 44px; height: 5px; border-radius: 3px; background: #2e262233; margin: 0 auto 8px; }
   .typing .wheel, .has-spot .wheel, .typing .signed, .has-spot .signed { display: none; }
+  .typing .estate-btn { display: none; }
+  .estate-btn { right: calc(12px + var(--sr)); bottom: calc(58px + var(--sb)); padding: 0 14px 0 12px; }
   .find .lab-pill { bottom: auto; top: calc(var(--st) + 122px); }
 }
 

@@ -26,6 +26,14 @@ npm run model        # compresses + splits it into public/model/*.glb and writes
 Commit `public/model/`. File names carry a hash, so phones fetch the new model once and cache it for good.
 Storage spots are matched to model objects by name in `src/data/spots.ts`.
 
+The castle estate round the house (Schloss, outbuildings, walls, gardens) is its own small file that only loads
+when you tap "See the estate". It's made by `estate/blender-scripts/estate.py` in the project files:
+
+```sh
+cp path/to/estate.glb model-src/estate.glb
+node scripts/build-estate.mjs   # compresses it into public/model/estate-*.glb, adds it to manifest.json
+```
+
 ## How it's built
 
 - `src/three/HouseView.ts`: three.js view: floors, Sims-style walls (up / cutaway / down), spots, fly-to, marker.
@@ -33,3 +41,4 @@ Storage spots are matched to model objects by name in `src/data/spots.ts`.
 - `src/data/`: spots, one-line parser, demo store, Supabase store (loaded only after login).
 - `supabase/`: the database setup (paste in the Supabase SQL editor).
 - `scripts/build-model.mjs`: model compression (meshopt + WebP) and the house / garden split.
+- `scripts/build-estate.mjs`: the same for the estate (a "lazy" part: loaded on request, not at start).
