@@ -1,0 +1,42 @@
+-- Run once, after 04_hidden_dots.sql (Supabase: SQL Editor, paste, Run). Safe to run twice.
+-- Adds: who moved each thing, when and from where ("Miguel moved it here yesterday, from Shoe rack").
+
+-- 1. Who moved it. The database fills these in itself, so the app can't get them wrong.
+alter table public.items add column if not exists moved_at timestamptz;
+alter table public.items add column if not exists moved_by uuid;
+alter table public.items add column if not exists moved_from text check (moved_from is null or char_length(moved_from) between 1 and 80);
+-- things already in the list: their last change counts as when they were put there
+-- (with the "last changed" stamp paused, so this doesn't reshuffle the list)
+alter table public.items disable trigger items_touch;
+update public.items set moved_at = updated_at, moved_by = updated_by where moved_at is null;
+alter table public.items enable trigger items_touch;
+
+create or replace function public.stamp_move() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    new.moved_at = now(); new.moved_by = auth.uid(); new.moved_from = null;
+  elsif new.spot_id is distinct from old.spot_id then
+    new.moved_at = now(); new.moved_by = auth.uid(); new.moved_from = old.spot_id;
+  else   -- renamed or re-filed, not moved: keep who put it there
+    new.moved_at = old.moved_at; new.moved_by = old.moved_by; new.moved_from = old.moved_from;
+  end if;
+  return new;
+end $$;
+drop trigger if exists items_moved on public.items;
+create trigger items_moved before insert or update on public.items for each row execute function public.stamp_move();
+
+-- 2. Your names, for "Miguel moved it". Only the two of you can read them.
+alter table public.members add column if not exists name text check (name is null or char_length(name) between 1 and 40);
+create or replace function public.house_people() returns table (id uuid, name text)
+language sql stable security definer set search_path = '' as $$
+  select u.id, coalesce(m.name, split_part(m.email, '@', 1))
+  from auth.users u join public.members m on lower(m.email) = lower(u.email)
+  where public.is_member();
+$$;
+revoke all on function public.house_people() from public, anon;
+grant execute on function public.house_people() to authenticated;
+
+-- Put your own email in the first line (the one you log in with). The second line names the other person.
+update public.members set name = 'Mimi' where lower(email) = lower('you@example.com');
+update public.members set name = 'Miguel' where name is null;

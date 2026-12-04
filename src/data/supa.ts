@@ -11,8 +11,21 @@ const KEY = 'sb_publishable_ZymGv8XvfuM9aHBGvkFhsA_4SVsv5l-';
 let client: SupabaseClient | null = null;
 export const supa = () => (client ??= createClient(URL, KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }));
 
-type Row = { id: string; name: string; spot_id: string; category?: string | null; updated_at: string };
-const toItem = (r: Row): Item => ({ id: r.id, name: r.name, spotId: r.spot_id, category: r.category ?? null, updatedAt: Date.parse(r.updated_at) });
+type Row = {
+  id: string; name: string; spot_id: string; category?: string | null; updated_at: string;
+  moved_at?: string | null; moved_by?: string | null; moved_from?: string | null;
+};
+const time = (t: string | null | undefined) => (t ? Date.parse(t) : null);
+const toItem = (r: Row): Item => ({
+  id: r.id, name: r.name, spotId: r.spot_id, category: r.category ?? null, updatedAt: Date.parse(r.updated_at),
+  movedAt: time(r.moved_at), movedBy: r.moved_by ?? null, movedFrom: r.moved_from ?? null,
+});
+// what each version of the database has (newest first): the app works with any of them while a setup step is still to run
+const COLS = [
+  'id,name,spot_id,category,updated_at,moved_at,moved_by,moved_from',   // 05_moved_and_lent.sql
+  'id,name,spot_id,category,updated_at',   // 03_spots.sql
+  'id,name,spot_id,updated_at',
+];
 const sortItems = (a: Item[]) => a.sort((x, y) => y.updatedAt - x.updatedAt);
 
 export async function currentEmail() {
@@ -59,6 +72,8 @@ const SETUP_HIDE = 'Hiding dots needs a one-time setup in Supabase first (04_hid
 
 export class SupaStore implements Store {
   readonly kind = 'real' as const;
+  private readonly userId: string;
+  private people = new Map<string, string>();   // who's who: the names for "Miguel moved it" (05_moved_and_lent.sql)
   private items: Item[] = [];
   private spots: CustomSpot[] = [];
   private subs = new Set<(items: Item[]) => void>();
@@ -69,10 +84,11 @@ export class SupaStore implements Store {
   private hideCol = false;   // the "hidden" column exists (04_hidden_dots.sql was run)
   private stopped = false;
   private sb = supa();
+  constructor(userId: string) { this.userId = userId; }
 
   async start() {
-    // a hiccup on the spots (pins, renames) must not stop you from seeing your things
-    await Promise.all([this.refresh(), this.refreshSpots().catch(() => {})]);
+    // a hiccup on the spots (pins, renames) or the names must not stop you from seeing your things
+    await Promise.all([this.refresh(), this.refreshSpots().catch(() => {}), this.loadPeople().catch(() => {})]);
     if (this.stopped) return this;   // logged out while it was loading: don't open anything that nobody closes
     // phone and laptop keep each other up to date; every (re)connect catches up on what was missed
     this.channel = this.sb.channel('items-' + crypto.randomUUID())
@@ -110,8 +126,8 @@ export class SupaStore implements Store {
 
   private async refresh() {
     const get = (cols: string) => this.sb.from('items').select(cols).order('updated_at', { ascending: false });
-    let res = await get('id,name,spot_id,category,updated_at');
-    if (missing(res.error)) res = await get('id,name,spot_id,updated_at');   // no category column yet
+    let res = await get(COLS[0]);
+    for (const cols of COLS.slice(1)) if (missing(res.error)) res = await get(cols);   // a setup step not run yet
     if (res.error) throw new Error(res.error.message);
     if (this.stopped) return;
     const rows = (res.data as unknown as Row[]).map(toItem);
@@ -130,13 +146,21 @@ export class SupaStore implements Store {
     this.spots = (data as unknown as SpotRow[]).map(toSpot);
     this.emitSpots();
   }
+  // the two names, once (they don't change)
+  private async loadPeople() {
+    const { data, error } = await this.sb.rpc('house_people');
+    if (error || this.stopped) return;   // 05_moved_and_lent.sql not run yet: things just don't say who
+    this.people = new Map((data as { id: string; name: string }[]).map(p => [p.id, p.name]));
+    this.emit();
+  }
+  who(id: string | null | undefined) { return !id ? null : id === this.userId ? 'you' : this.people.get(id) ?? null; }
   private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); }
   private emitSpots() { const copy = [...this.spots]; for (const s of this.spotSubs) s(copy); }
   subscribe(cb: (items: Item[]) => void) { this.subs.add(cb); cb([...this.items]); return () => { this.subs.delete(cb); }; }
   subscribeSpots(cb: (spots: CustomSpot[]) => void) { this.spotSubs.add(cb); cb([...this.spots]); return () => { this.spotSubs.delete(cb); }; }
 
   async add(name: string, spotId: string, category: string | null = null) {
-    const it: Item = { id: crypto.randomUUID(), name, spotId, category, updatedAt: Date.now() };
+    const it: Item = { id: crypto.randomUUID(), name, spotId, category, updatedAt: Date.now(), movedAt: Date.now(), movedBy: this.userId, movedFrom: null };
     this.items = [it, ...this.items]; this.pending.set(it.id, it); this.emit();   // show it at once, save behind the scenes
     const row: Record<string, unknown> = { id: it.id, name, spot_id: spotId };
     if (category) row.category = category;
@@ -145,7 +169,12 @@ export class SupaStore implements Store {
     if (error) { this.items = this.items.filter(i => i.id !== it.id); this.emit(); throw new Error(missing(error) ? SETUP : 'Could not save: ' + error.message); }
     return it;
   }
-  async move(id: string, spotId: string) { await this.update(id, { spotId }, { spot_id: spotId }, 'Could not move it: '); }
+  // (the database stamps who moved it and when; this is only the quick guess until its answer comes back)
+  async move(id: string, spotId: string) {
+    const from = this.items.find(i => i.id === id)?.spotId;
+    const local: Partial<Item> = from && from !== spotId ? { spotId, movedAt: Date.now(), movedBy: this.userId, movedFrom: from } : { spotId };
+    await this.update(id, local, { spot_id: spotId }, 'Could not move it: ');
+  }
   async edit(id: string, patch: ItemEdit) {
     const row: Record<string, unknown> = {};
     if (patch.name !== undefined) row.name = patch.name;

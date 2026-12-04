@@ -102,7 +102,7 @@ export default function App() {
       if (!session) { if (real.current) { toDemo(); say('You were logged out. Log in again to see your own list.'); } return; }
       if (real.current?.userId === session.user.id) return;   // already showing their list
       real.current?.store.stop();
-      const st = new m.SupaStore();
+      const st = new m.SupaStore(session.user.id);
       real.current = { store: st, userId: session.user.id };
       try { await st.start(); } catch (e) {
         if (real.current?.store === st) real.current = null;   // so the next try starts fresh
@@ -189,6 +189,19 @@ export default function App() {
     const used = new Set(items.map(i => i.category).filter((c): c is string => !!c));
     return [...new Set([...CATEGORIES, ...used])].sort((a, b) => a.localeCompare(b));
   }, [items]);
+
+  // "Miguel moved it here yesterday, from Shoe rack" / "You put it here on Dec 3"
+  const movedNote = (it: Item) => {
+    if (!it.movedAt) return null;
+    const who = store.who(it.movedBy), t = when(it.movedAt);
+    if (!it.movedFrom) return `${who ? capital(who) + ' put it here' : 'Put here'} ${t}`;
+    const from = spotOf.get(it.movedFrom)?.label;
+    return `${who ? capital(who) + ' moved it here' : 'Moved here'} ${t}${from ? `, from ${from}` : ''}`;
+  };
+  // the last few things anyone moved this week, for the search panel
+  const recent = useMemo(() => items
+    .filter(i => i.movedFrom && i.movedAt && Date.now() - i.movedAt < 7 * DAY && spotOf.has(i.spotId))
+    .sort((a, b) => b.movedAt! - a.movedAt!).slice(0, 4), [items, spotOf]);
 
   // ---------- opening a spot, searching, adding ----------
   const go = (sid: string, iid: string | null = null) => {
@@ -557,6 +570,19 @@ export default function App() {
                     ))}
                   </div>
                   <p className="hint">Or type what you’re looking for. To add something: <b>boots → shoe rack</b>.</p>
+                  {recent.length > 0 && (
+                    <>
+                      <p className="lead">Moved lately</p>
+                      {recent.map(it => {
+                        const who = store.who(it.movedBy);
+                        return (
+                          <button key={it.id} className="row" onClick={() => go(it.spotId, it.id)}>
+                            <span>{it.name}</span><small>{who ? `${capital(who)} moved it` : 'Moved'} to {label(it.spotId)} {when(it.movedAt!)}</small>
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
                   {lost.length > 0 && (
                     <>
                       <p className="lead">Lost things</p>
@@ -641,7 +667,7 @@ export default function App() {
       ) : spot && !typing ? (
         <SpotCard
           key={spot.id}
-          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories}
+          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories} note={movedNote}
           hidden={hiddenIds.has(spot.id)} mode={cardMode} onMode={setCardMode} editId={editId} onEditId={setEditId}
           onClose={close}
           onRename={rename}
@@ -954,7 +980,7 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
 
 type CardMode = 'list' | 'rename' | 'add';
 function SpotCard(p: {
-  spot: SpotDef; where: string; items: Item[]; hi: string | null; categories: string[]; hidden: boolean;
+  spot: SpotDef; where: string; items: Item[]; hi: string | null; categories: string[]; hidden: boolean; note: (it: Item) => string | null;
   mode: CardMode; onMode: (m: CardMode) => void; editId: string | null; onEditId: (id: string | null) => void;
   onClose: () => void; onRename: (name: string) => void; onRemovePin: () => void; onShowDot: () => void; onAdd: (name: string) => void;
   onEdit: (id: string, patch: ItemEdit) => void; onThing: (id: string, el: HTMLElement) => void;
@@ -997,7 +1023,7 @@ function SpotCard(p: {
                 <ThingEditor it={it} categories={p.categories} onDone={patch => { p.onEditId(null); if (patch) p.onEdit(it.id, patch); }} />
               ) : (
                 <button className="thing" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={`${it.name}: move, edit or throw out`}>
-                  <span className="name">{it.name}</span>
+                  <span className="name">{it.name}{(() => { const n = p.note(it); return n && <small className="meta">{n}</small>; })()}</span>
                   {it.category && <em className="tag">{it.category}</em>}
                   {it.id === p.hi && <span className="found">found</span>}
                   <span className="chev" aria-hidden="true">⋯</span>
@@ -1084,4 +1110,16 @@ const PenIcon = () => (
 const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];
 const place = (room: string, floor: string) => (!room ? capital(floor) : !floor || room.toLowerCase() === floor ? room : `${room}, ${floor}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// "just now", "20 min ago", "3 h ago", "today", "yesterday", "on Monday", "on Nov 28"
+const DAY = 864e5;
+function when(t: number) {
+  const now = Date.now(), s = (now - t) / 1000, midnight = new Date(now).setHours(0, 0, 0, 0);
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (t >= midnight) return s < 6 * 3600 ? `${Math.round(s / 3600)} h ago` : 'today';
+  if (t >= midnight - DAY) return 'yesterday';
+  const d = new Date(t);
+  if (t >= midnight - 6 * DAY) return 'on ' + d.toLocaleDateString('en-GB', { weekday: 'long' });
+  return 'on ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date(now).getFullYear() && { year: 'numeric' }) });
+}
 const count = (items: Item[], sid: string) => { const n = items.filter(i => i.spotId === sid).length; return n === 1 ? '1 thing' : `${n} things`; };
