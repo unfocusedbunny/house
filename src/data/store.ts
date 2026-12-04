@@ -14,7 +14,7 @@ export type ItemEdit = { name?: string; category?: string | null };
 export type CustomSpot = { id: string; name: string; pos: [number, number, number] | null; level: Level | null; hidden?: boolean };
 
 export interface Store {
-  readonly kind: 'demo' | 'real';
+  readonly kind: 'demo' | 'real' | 'saved';   // saved: the copy on this device, for when there's no signal (saved.ts)
   subscribe(cb: (items: Item[]) => void): () => void;
   add(name: string, spotId: string, category?: string | null): Promise<Item>;
   move(id: string, spotId: string): Promise<void>;

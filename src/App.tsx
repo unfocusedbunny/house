@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { HouseView, LEVELS, SUNS, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
 import { SPOTS, type SpotDef } from './data/spots';
 import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
+import { clearSaved, OFFLINE, readSaved, SavedStore } from './data/saved';
 import { confidentSpot, findItems, rankSpots, sameName, searchSpots, splitAdd, takeCategory, thingName } from './data/parse';
 import Lab from './Lab';
 import { Pie, type PieItem } from './Pie';
@@ -39,6 +40,11 @@ export default function App() {
   const [meta, setMeta] = useState<Record<string, SpotMeta>>({});
   const [store, setStore] = useState<Store>(() => new DemoStore());
   const [email, setEmail] = useState<string | null>(null);
+  // no signal: navigator says so, or the list couldn't load and the copy saved on this device is showing (since when)
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [stale, setStale] = useState<number | null>(null);
+  const staleRef = useRef<number | null>(null);
+  const setStaleAt = (at: number | null) => { staleRef.current = at; setStale(at); };
   const [loginOpen, setLoginOpen] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [customs, setCustoms] = useState<CustomSpot[]>([]);
@@ -87,39 +93,75 @@ export default function App() {
   }, []);
   const toDemo = useCallback(() => {
     real.current?.store.stop(); real.current = null;
+    clearSaved(); setStaleAt(null);
     setEmail(null); setStore(new DemoStore()); closeAll();
   }, [closeAll]);
+  const storeRef = useRef(store);
+  storeRef.current = store;
+  const retry = useRef<() => void>(() => {});   // try the live list again (signal's back, or the phone woke up)
   const startAuth = useCallback(async () => {
     if (authOn.current) return;
     authOn.current = true;
+    // your list from last time shows at once, also with no signal; the live one takes over as soon as it's in
+    const saved = readSaved();
+    if (saved) { setStore(new SavedStore(saved)); setEmail(saved.email); }
     const m = await loadSupa();
     const hash = new URLSearchParams(location.hash.slice(1));
     if (hash.get('error_description')) {   // an old or refused login link
       say('Login link didn’t work: ' + hash.get('error_description'));
       history.replaceState(null, '', location.pathname);
     }
+    const showingSaved = (userId?: string) => { const s = storeRef.current; return s instanceof SavedStore && (!userId || s.saved.userId === userId) ? s : null; };
+    const keepSaved = (s: SavedStore) => {
+      if (staleRef.current === null) say(offlineNote(s.saved.at));   // once, not on every retry
+      setStaleAt(s.saved.at);
+    };
     const apply = async (session: { user: { id: string; email?: string } } | null) => {
-      // the login ran out or was ended elsewhere: say so, or new things would quietly land in the demo
-      if (!session) { if (real.current) { toDemo(); say('You were logged out. Log in again to see your own list.'); } return; }
+      if (!session) {
+        // still logged in on this device, but there was no signal to renew the login: keep showing the saved list
+        const sv = showingSaved();
+        if (sv && hasSession()) { keepSaved(sv); return; }
+        // the login ran out or was ended elsewhere: say so, or new things would quietly land in the demo
+        if (real.current || sv) { toDemo(); say('You were logged out. Log in again to see your own list.'); }
+        return;
+      }
       if (real.current?.userId === session.user.id) return;   // already showing their list
       real.current?.store.stop();
-      const st = new m.SupaStore(session.user.id);
+      const st = new m.SupaStore(session.user.id, session.user.email ?? 'you');
       real.current = { store: st, userId: session.user.id };
       try { await st.start(); } catch (e) {
         if (real.current?.store === st) real.current = null;   // so the next try starts fresh
         st.stop();
+        const sv = showingSaved(session.user.id);
+        if (sv) { keepSaved(sv); return; }   // no signal (or the database didn't answer): the saved copy stays
         throw e;
       }
       if (real.current?.store !== st) return;   // replaced while loading
-      setEmail(session.user.email ?? 'you'); setStore(st); closeAll(); setLoginOpen(false);
+      const same = !!showingSaved(session.user.id);   // the saved copy of the same list: leave open what's open
+      setEmail(session.user.email ?? 'you'); setStore(st); setStaleAt(null); setLoginOpen(false);
+      if (!same) closeAll();
       if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
     };
     // fires once with the current session, then on log in / log out (also from other tabs)
     m.supa().auth.onAuthStateChange((_ev, session) => {
       setTimeout(() => apply(session).catch(e => say('Login trouble: ' + (e.message || e))), 0);
     });
+    retry.current = () => { m.supa().auth.getSession().then(r => apply(r.data.session)).catch(() => {}); };
   }, [toDemo, closeAll]);
-  useEffect(() => { if (hasSession()) startAuth().catch(e => say('Login trouble: ' + (e.message || e))); }, [startAuth]);
+  // someone logged in here before: their list (a saved copy left behind after logging out never shows)
+  useEffect(() => { if (hasSession()) startAuth().catch(e => say('Login trouble: ' + (e.message || e))); else clearSaved(); }, [startAuth]);
+  // showing the saved copy: try the live list again when the signal comes back or the phone wakes up
+  useEffect(() => {
+    const again = () => { if (staleRef.current !== null && navigator.onLine && !document.hidden) retry.current(); };
+    const on = () => { setOnline(true); again(); }, off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      window.removeEventListener('online', on); window.removeEventListener('offline', off);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, []);
+  const offline = !!email && (!online || stale !== null);
 
   const logout = async () => {
     const m = await loadSupa();
@@ -507,7 +549,9 @@ export default function App() {
         <div className="who">
           {email ? (
             <>
-              <span className="badge home" title={`Logged in as ${email}`}>Home</span>
+              {offline
+                ? <button className="badge offline" onClick={() => say(stale !== null ? offlineNote(stale) : OFFLINE)}>Offline</button>
+                : <span className="badge home" title={`Logged in as ${email}`}>Home</span>}
               <button className="link" onClick={logout}>Log out</button>
             </>
           ) : <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>}
@@ -1155,6 +1199,12 @@ const PenIcon = () => (
 const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];
 const place = (room: string, floor: string) => (!room ? capital(floor) : !floor || room.toLowerCase() === floor ? room : `${room}, ${floor}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// "No signal, so this is your list from 10:20. ..."
+const offlineNote = (at: number) => {
+  const w = when(at), time = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const from = w.endsWith('ago') || w === 'just now' || w === 'today' ? time : w.replace(/^on /, '');
+  return `No signal, so this is your list from ${from}. Finding works; adding and moving wait for signal.`;
+};
 // "since today", "since yesterday", "since Monday", "since Nov 28"
 const since = (t: number | null | undefined) => {
   if (!t) return '';

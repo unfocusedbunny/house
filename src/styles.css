@@ -48,8 +48,10 @@ svg { flex: none; }
 .stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 
 /* ---------- small parts of the kit ---------- */
-.badge { font: 800 11.5px/1 var(--ui); letter-spacing: .04em; padding: 5px 8px 4px; border-radius: 8px; border: 2px solid var(--ink); background: var(--ochre-soft); color: var(--ink); transform: rotate(-4deg); }
+.badge { position: relative; font: 800 11.5px/1 var(--ui); letter-spacing: .04em; padding: 5px 8px 4px; border-radius: 8px; border: 2px solid var(--ink); background: var(--ochre-soft); color: var(--ink); transform: rotate(-4deg); }
 .badge.home { background: var(--hedge); color: #fff; transform: rotate(3deg); }
+.badge.offline { background: var(--paper); border-style: dashed; transform: rotate(3deg); min-height: 0; }   /* no signal: a tap says what still works */
+.badge.offline::after { content: ''; position: absolute; inset: -12px -6px; }
 .link { background: none; border: 0; padding: 0 4px; min-height: 44px; display: inline-flex; align-items: center; font: 800 15px/1 var(--ui); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .who { display: flex; align-items: center; gap: 8px; flex: none; }
 .pill { font: 800 15px/1 var(--ui); min-height: 44px; padding: 0 16px 0 14px; border-radius: 22px; border: var(--stroke) solid var(--ink); background: var(--paper); color: var(--ink);

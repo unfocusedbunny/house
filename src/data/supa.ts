@@ -3,6 +3,7 @@
 // (only logged-in, invited people) decide who sees what.
 import { createClient, type SupabaseClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { CustomSpot, Item, ItemEdit, Store } from './store';
+import { OFFLINE, writeSaved } from './saved';
 import type { Level } from '../three/HouseView';
 
 const URL = 'https://jjnozkalnmfxsycazcsl.supabase.co';
@@ -75,6 +76,9 @@ const SETUP_HIDE = 'Hiding dots needs a one-time setup in Supabase first (04_hid
 export class SupaStore implements Store {
   readonly kind = 'real' as const;
   private readonly userId: string;
+  private readonly email: string;
+  private loaded = false;   // the list came in at least once: from then on a copy is kept on this device
+  private saveT = 0;
   private people = new Map<string, string>();   // who's who: the names for "Miguel moved it" (05_moved_and_lent.sql)
   private items: Item[] = [];
   private spots: CustomSpot[] = [];
@@ -87,12 +91,13 @@ export class SupaStore implements Store {
   private cols = 0;   // which COLS the database has (0: all of them)
   private stopped = false;
   private sb = supa();
-  constructor(userId: string) { this.userId = userId; }
+  constructor(userId: string, email: string) { this.userId = userId; this.email = email; }
 
   async start() {
     // a hiccup on the spots (pins, renames) or the names must not stop you from seeing your things
     await Promise.all([this.refresh(), this.refreshSpots().catch(() => {}), this.loadPeople().catch(() => {})]);
     if (this.stopped) return this;   // logged out while it was loading: don't open anything that nobody closes
+    this.loaded = true; this.save();
     // phone and laptop keep each other up to date; every (re)connect catches up on what was missed
     this.channel = this.sb.channel('items-' + crypto.randomUUID())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, p => {
@@ -121,6 +126,7 @@ export class SupaStore implements Store {
   }
   stop() {
     this.stopped = true;
+    clearTimeout(this.saveT);
     for (const c of [this.channel, this.spotChannel]) if (c) this.sb.removeChannel(c);
     this.channel = this.spotChannel = null;
     document.removeEventListener('visibilitychange', this.onVisible);
@@ -158,12 +164,24 @@ export class SupaStore implements Store {
     this.emit();
   }
   who(id: string | null | undefined) { return !id ? null : id === this.userId ? 'you' : this.people.get(id) ?? null; }
-  private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); }
-  private emitSpots() { const copy = [...this.spots]; for (const s of this.spotSubs) s(copy); }
+  private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); this.save(); }
+  private emitSpots() { const copy = [...this.spots]; for (const s of this.spotSubs) s(copy); this.save(); }
+  // the copy for no signal: written a moment after the list changes (once, for a burst of changes)
+  private save() {
+    if (!this.loaded || this.stopped) return;
+    clearTimeout(this.saveT);
+    this.saveT = window.setTimeout(() => {
+      if (this.stopped) return;
+      writeSaved({ userId: this.userId, email: this.email, at: Date.now(), items: this.items, spots: this.spots, people: [...this.people] });
+    }, 500);
+  }
+  // with no signal, say so at once (instead of a long wait and a puzzling error)
+  private online() { if (!navigator.onLine) throw new Error(OFFLINE); }
   subscribe(cb: (items: Item[]) => void) { this.subs.add(cb); cb([...this.items]); return () => { this.subs.delete(cb); }; }
   subscribeSpots(cb: (spots: CustomSpot[]) => void) { this.spotSubs.add(cb); cb([...this.spots]); return () => { this.spotSubs.delete(cb); }; }
 
   async add(name: string, spotId: string, category: string | null = null) {
+    this.online();
     const it: Item = { id: crypto.randomUUID(), name, spotId, category, updatedAt: Date.now(), movedAt: Date.now(), movedBy: this.userId, movedFrom: null };
     this.items = [it, ...this.items]; this.pending.set(it.id, it); this.emit();   // show it at once, save behind the scenes
     const row: Record<string, unknown> = { id: it.id, name, spot_id: spotId };
@@ -175,17 +193,20 @@ export class SupaStore implements Store {
   }
   // (the database stamps who moved it and when; this is only the quick guess until its answer comes back)
   async move(id: string, spotId: string) {
+    this.online();
     const from = this.items.find(i => i.id === id)?.spotId;
     const local: Partial<Item> = from && from !== spotId ? { spotId, movedAt: Date.now(), movedBy: this.userId, movedFrom: from } : { spotId };
     await this.update(id, local, { spot_id: spotId }, 'Could not move it: ');
   }
   async edit(id: string, patch: ItemEdit) {
+    this.online();
     const row: Record<string, unknown> = {};
     if (patch.name !== undefined) row.name = patch.name;
     if (patch.category !== undefined) row.category = patch.category;
     await this.update(id, patch, row, 'Could not change it: ');
   }
   async lend(id: string, to: string | null) {
+    this.online();
     if (this.cols) await this.refresh().catch(() => {});   // maybe 05 was run since the app opened
     if (this.cols) throw new Error(SETUP_05);
     await this.update(id, { lentTo: to, lentAt: to ? Date.now() : null }, { lent_to: to }, 'Could not save it: ');
@@ -207,6 +228,7 @@ export class SupaStore implements Store {
     }
   }
   async remove(id: string) {
+    this.online();
     const prev = this.items.find(i => i.id === id);
     this.items = this.items.filter(i => i.id !== id); this.emit();
     const { error } = await this.sb.from('items').delete().eq('id', id);
@@ -217,6 +239,7 @@ export class SupaStore implements Store {
   }
 
   async saveSpot(sp: CustomSpot) {
+    this.online();
     if (sp.hidden && !this.hideCol) await this.refreshSpots().catch(() => {});   // maybe 04 was run since the app opened
     if (sp.hidden && !this.hideCol) throw new Error(SETUP_HIDE);
     const prev = this.spots.find(x => x.id === sp.id);
@@ -231,6 +254,7 @@ export class SupaStore implements Store {
     }
   }
   async removeSpot(id: string) {
+    this.online();
     const prev = this.spots.find(x => x.id === id);
     this.spots = this.spots.filter(x => x.id !== id); this.emitSpots();
     const { error } = await this.sb.from('spots').delete().eq('id', id);
