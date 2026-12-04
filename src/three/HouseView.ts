@@ -127,6 +127,7 @@ export class HouseView {
   // t goes 0 (closed, as modelled) to 1 (open); tapping one flips where it's heading.
   private movers = new Map<THREE.Object3D, Mover>();
   private moving = new Set<Mover>();
+  private moverFrame = 0;
   private focus: Spot | null = null;
   private hover: Spot | null = null;
   private pinIds = new Set<string>();
@@ -164,7 +165,9 @@ export class HouseView {
   constructor(el: HTMLElement) {
     this.el = el;
     const coarse = window.matchMedia('(pointer: coarse)').matches;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    // no smoothing on the canvas itself: the lines pass draws the house into its own (smoothed) picture and only
+    // copies that to the screen, so canvas smoothing would cost memory for nothing (review, Dec 4)
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -234,8 +237,16 @@ export class HouseView {
     for (const buf of bufs) await this.addPart(loader, buf);
     onProgress(0.97);
     this.afterLoad();
-    // warm up the shaders before the curtain lifts, so the first spin doesn't stutter
-    await this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    // Warm up the shaders before the curtain lifts, so the first spin doesn't stutter. With lines on, the house
+    // is drawn into the lines' own picture, and three builds those shaders a bit differently from ones drawn
+    // straight to the screen, so warm up the ones it will really use (review, Dec 4). Then draw the first
+    // frame once, shadows and all: the curtain lifts on a finished picture.
+    await (this.screen && this.look.mode === 'screen'
+      ? this.screen.warm(this.renderer, this.scene, this.camera)
+      : this.renderer.compileAsync(this.scene, this.camera)).catch(() => {});
+    if (this.disposed) return;
+    this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false;
+    this.draw();
     onProgress(1);
     this.state.ready = true;
     this.emit();
@@ -326,7 +337,7 @@ export class HouseView {
       this.inWalls.push({ fl: m[1], full: o, stub, c: box.getCenter(new THREE.Vector3()),
         n: size.x < size.z ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1) });
     });
-    this.inkUp();
+    if (this.look.mode === 'shell') this.inkUp();   // the outline twins are only for the 'shell' lines (line lab)
     this.flatOffsets(this.look.mode !== 'shell' || this.look.tidy, true);   // new pieces just arrived
     this.shadowDirty = true;
     this.apply();
@@ -551,17 +562,27 @@ export class HouseView {
     const st = this.state, cam = this.camera.position, ray = this.raycaster, before = this.behind.size;
     let changed = false;
     const next = new Set<string>();
+    // what can hide a dot: only the solid pieces on show right now (hidden floors, see-through glass and a faded
+    // tree don't count), collected once, so the rays skip everything else (review, Dec 4)
+    let solid: THREE.Mesh[] | null = null;
     for (const s of this.spots.values()) {
       const on = s.indoor ? s.level === st.level && st.walls !== 'up' : st.garden !== 'off';
       if (!on || (s.obj && !this.isShown(s.obj))) continue;
+      if (!solid) {
+        const list: THREE.Mesh[] = [];
+        this.house.traverseVisible(o => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh || mesh.userData.ghost || mesh.userData.ink) return;
+          const m = mesh.material as THREE.Material;
+          if (!(m.transparent && m.opacity < 0.5)) list.push(mesh);
+        });
+        solid = list;
+      }
       const dist = cam.distanceTo(s.mark);
       ray.set(cam, _b.subVectors(s.mark, cam).normalize());
       ray.far = Math.max(0, dist - 0.3);   // the surface a dot sits on doesn't count
-      for (const h of ray.intersectObject(this.house, true)) {
+      for (const h of ray.intersectObjects(solid, false)) {
         const o = h.object as THREE.Mesh;
-        if (!o.isMesh || o.userData.ghost || o.userData.ink || !this.isShown(o)) continue;
-        const m = o.material as THREE.Material;
-        if (m.transparent && m.opacity < 0.5) continue;
         let own = false;
         for (let k: THREE.Object3D | null = o; k && k !== this.house; k = k.parent) if (this.meshOwner.get(k) === s.id) { own = true; break; }
         if (!own) next.add(s.id);
@@ -805,7 +826,9 @@ export class HouseView {
       else m.obj.quaternion.setFromAxisAngle(m.axis, m.amount * e).multiply(m.restQ);
       if (m.t === m.to) this.moving.delete(m);
     }
-    this.shadowDirty = true;   // the door's shadow swings with it (a short burst of shadow redraws, only while moving)
+    // the door's shadow swings with it: redrawn every third frame while it moves, and once when it stops
+    // (redrawing the shadows every frame was most of the cost of opening a door on a phone)
+    if (++this.moverFrame % 3 === 0 || !this.moving.size) this.shadowDirty = true;
   }
 
   // ---------- picking ----------
@@ -974,6 +997,7 @@ export class HouseView {
     shellUniforms.tint.value = look.tint;
     shellUniforms.soft.value = look.soft;
     this.inkMat.visible = look.mode === 'shell';
+    if (look.mode === 'shell') this.inkUp();   // built the first time they're needed (does nothing after that)
     this.flatOffsets(look.mode !== 'shell' || look.tidy);
     if (look.mode === 'screen' && !this.screen) {
       this.screen = new ScreenLines();
