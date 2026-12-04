@@ -54,6 +54,20 @@ export async function verifyCode(email: string, code: string) {
   if (error) throw new Error(/expired|invalid/i.test(error.message) ? 'That code didn’t work. Check it, or ask for a new email.' : error.message);
 }
 
+// A password, for the app on an iPhone's home screen (Mimi, Dec 4): it keeps its own logins apart from Safari,
+// and a login email always opens in Safari, so the link can't log it in. Only invited people have an account,
+// and a password only works once you've set one (logged in with the link, in the ? card).
+export async function logInWithPassword(email: string, password: string) {
+  const { error } = await supa().auth.signInWithPassword({ email, password });
+  if (!error) return;
+  if (/invalid|credentials|not found/i.test(error.message)) throw new Error('That email and password don’t match. No password yet? Log in with the link on the website and set one in the ? card.');
+  throw new Error(error.message);
+}
+export async function setPassword(password: string) {
+  const { error } = await supa().auth.updateUser({ password });
+  if (error) throw new Error(/same|different/i.test(error.message) ? 'That’s already your password.' : error.message);
+}
+
 // only this device logs out; the phone stays logged in when the laptop logs out
 export async function logOut() { await supa().auth.signOut({ scope: 'local' }); }
 

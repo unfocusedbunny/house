@@ -6,6 +6,7 @@ import { clearSaved, OFFLINE, readSaved, SavedStore } from './data/saved';
 import { confidentSpot, findItems, rankSpots, sameName, searchSpots, splitAdd, takeCategory, thingName } from './data/parse';
 import Lab from './Lab';
 import { Pie, type PieItem } from './Pie';
+import { canDictate, DictateCard, Listener, MicIcon, type Saved } from './Dictate';
 
 const MODEL = '/model/manifest.json';
 // line style lab for the outline experiments: add ?lab to the link (always on in branch previews)
@@ -21,6 +22,8 @@ const seenTour = () => { try { return localStorage.getItem(TOUR_KEY) === '1'; } 
 // the dots on the storage spots: on unless you switched them off on this device
 const DOTS_KEY = 'ow-dots';
 const dotsOnAtStart = () => { try { return localStorage.getItem(DOTS_KEY) !== 'off'; } catch { return true; } };
+// the mic is for the two of us (logged in); add ?mic to the link to try it on the sample house
+const MIC_DEMO = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mic');
 const NEW_PIN = 'pin-new';   // the pin you're dropping right now, before it has a name
 const wide = () => window.innerWidth >= 820;
 // how much of the screen the find card covers, so a found spot lands where you can still see it
@@ -57,6 +60,7 @@ export default function App() {
   const [dots, setDots] = useState(dotsOnAtStart);
   // Drop a pin: waiting for a tap, then naming it (carry: a thing that moves into the new pin, from its menu)
   const [placing, setPlacing] = useState<null | { at: PinDef | null; carry?: string }>(null);
+  const [dictating, setDictating] = useState<Listener | null>(null);   // the mic card is open
   // the round menu (Sims-style) on a spot or on a thing in the card, centred where you tapped
   const [pie, setPie] = useState<null | { kind: 'spot' | 'thing'; id: string; x: number; y: number }>(null);
   const [editId, setEditId] = useState<string | null>(null);     // the thing open in the card's editor
@@ -86,9 +90,15 @@ export default function App() {
   // ---------- login: the real list replaces the demo while someone is logged in ----------
   const real = useRef<{ store: Store & { stop(): void }; userId: string } | null>(null);
   const authOn = useRef(false);
+  // what "Look inside" opened (and its timer), so it shuts again when you move on
+  const lookedIn = useRef<string | null>(null);
+  const lookT = useRef(0);
   const closeAll = useCallback(() => {
-    setSpotId(null); setItemId(null); setPlacing(null); setPie(null); setEditId(null); setCardMode('list');
+    setSpotId(null); setItemId(null); setPlacing(null); setPie(null); setEditId(null); setCardMode('list'); setDictating(null);
     const v = viewRef.current;
+    clearTimeout(lookT.current);
+    if (v && lookedIn.current) v.setOpen(lookedIn.current, false);
+    lookedIn.current = null;
     if (v) { v.placing = false; v.focusSpot(null); }
   }, []);
   const toDemo = useCallback(() => {
@@ -236,6 +246,12 @@ export default function App() {
   const spotOfRef = useRef(spotOf);
   spotOfRef.current = spotOf;   // for Undo buttons pressed a few seconds later
   const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? FLOOR_NAME[m.level] : 'garden'; };
+  const levelOf = useCallback((id: string) => meta[id]?.level, [meta]);
+  // "Bedroom, upstairs": the groups in the mic card's list of spots
+  const placeOf = useCallback((s: SpotDef) => {
+    const m = meta[s.id];
+    return s.mine ? 'Your pins' : place(s.room, !m ? '' : m.indoor ? FLOOR_NAME[m.level] : 'garden');
+  }, [meta]);
   const categories = useMemo(() => {
     const used = new Set(items.map(i => i.category).filter((c): c is string => !!c));
     return [...new Set([...CATEGORIES, ...used])].sort((a, b) => a.localeCompare(b));
@@ -260,6 +276,8 @@ export default function App() {
   // ---------- opening a spot, searching, adding ----------
   const go = (sid: string, iid: string | null = null) => {
     const v = viewRef.current;
+    shutLooked(sid);
+    setDictating(null);
     setSpotId(sid); setItemId(iid); setQuery(''); setPlacing(null); setPie(null); setEditId(null); setCardMode('list');
     inputRef.current?.blur();
     if (v) { v.placing = false; v.insets = cardInsets(); v.focusSpot(sid, true); }
@@ -268,6 +286,7 @@ export default function App() {
   const showSpot = (id: string | null) => {
     const v = viewRef.current;
     if (!v) return;
+    shutLooked(id);
     if (id !== spotId) { setEditId(null); setCardMode('list'); }
     setSpotId(id); setItemId(null);
     if (id) setQuery('');
@@ -277,13 +296,34 @@ export default function App() {
     v.insets = ins;
     v.focusSpot(id, covered);
   };
+  // "Look inside" (Mimi, Dec 4): fly in close to it and open its doors and drawers; they shut again when you
+  // close the card or open another spot (doors you opened yourself stay as you left them)
+  const shutLooked = (keep: string | null = null) => {
+    const was = lookedIn.current;
+    if (was && was === keep) return;   // still looking inside it (its doors may still be about to open)
+    clearTimeout(lookT.current);
+    lookedIn.current = null;
+    if (was) viewRef.current?.setOpen(was, false);
+  };
+  const lookInside = (id: string) => {
+    const v = viewRef.current;
+    if (!v) return;
+    shutLooked(id);
+    if (id !== spotId) { setEditId(null); setCardMode('list'); }
+    setSpotId(id); setItemId(null); setQuery('');
+    v.insets = cardInsets();
+    v.focusSpot(id, true, true);
+    if (!v.canOpen(id) || v.isOpen(id)) return;
+    lookedIn.current = id;
+    lookT.current = window.setTimeout(() => { if (lookedIn.current === id) v.setOpen(id, true); }, 550);   // as the camera arrives
+  };
   openSpot.current = (id, x, y) => {
-    if (placing) return;   // dropping a pin: taps place it
+    if (placing || dictating) return;   // dropping a pin: taps place it; the mic card: finish that first
     if (!id) { close(); return; }
     setQuery(''); inputRef.current?.blur();
     setPie({ kind: 'spot', id, x, y });
   };
-  const close = () => { setSpotId(null); setItemId(null); setPie(null); setEditId(null); setCardMode('list'); viewRef.current?.focusSpot(null); };
+  const close = () => { shutLooked(); setSpotId(null); setItemId(null); setPie(null); setEditId(null); setCardMode('list'); viewRef.current?.focusSpot(null); };
 
   const add = async (raw: string, sid: string, tag: string | null = null) => {
     const { text, category: c } = takeCategory(raw);
@@ -295,6 +335,41 @@ export default function App() {
       say(`Added “${name}” to ${spotOf.get(sid)?.label ?? 'it'}`);
       go(sid, it.id);
     } catch (e) { say(String((e as Error).message || e)); }
+  };
+
+  // ---------- saying it (the mic) ----------
+  const micOk = canDictate() && (!!email || MIC_DEMO) && !offline;
+  const micBtn = micOk && !dictating;   // one go at a time
+  // the listening starts right here in the tap (an iPhone only lets a page listen straight after a tap)
+  const startDictate = () => { const l = new Listener(); close(); setQuery(''); inputRef.current?.blur(); setSearching(false); setDictating(l); };
+  const saveHeard = async (lines: Saved[], sid: string) => {
+    if (!spotOf.has(sid)) { say('That spot is gone (maybe deleted on the other phone)'); return; }
+    setDictating(null);
+    const added: Item[] = [], moved: { it: Item; from: string }[] = [];
+    let err = '';
+    for (const l of lines) {
+      try {
+        if (l.move) {
+          if (l.move.spotId === sid) continue;   // it's there already
+          await store.move(l.move.id, sid);
+          moved.push({ it: l.move, from: l.move.spotId });
+        } else {
+          const { text, category } = takeCategory(l.name);
+          if (text) added.push(await store.add(capital(text), sid, category));
+        }
+      } catch (e) { err = String((e as Error).message || e); break; }
+    }
+    const names = [...added.map(i => i.name), ...moved.map(m => m.it.name)];
+    const what = names.length === 1 ? `“${names[0]}”` : names.length === 2 ? `“${names[0]}” and “${names[1]}”` : `${names.length} things`;
+    const verb = !moved.length ? 'Added' : !added.length ? 'Moved' : 'Put';
+    const undo = () => {
+      setToast(null);
+      safely(Promise.all([...added.map(i => store.remove(i.id)), ...moved.filter(m => spotOfRef.current.has(m.from)).map(m => store.move(m.it.id, m.from))]));
+    };
+    const left = lines.length - lines.filter(l => l.move?.spotId === sid).length - names.length;   // not saved
+    if (err) say(names.length ? `${verb} ${what}; ${left === 1 ? 'one more' : `${left} more`} didn’t save: ${err}` : err, names.length ? undo : undefined);
+    else if (names.length) say(`${verb} ${what} to ${label(sid)}`, undo);
+    go(sid, added[0]?.id ?? moved[0]?.it.id ?? lines[0]?.move?.id ?? null);
   };
 
   // what the box means right now: adding ("thing → place") or searching
@@ -343,7 +418,7 @@ export default function App() {
   const startPin = (carry?: string) => {
     const v = viewRef.current;
     if (!v) return;
-    close(); setQuery('');
+    close(); setQuery(''); setDictating(null);
     v.placing = true;
     setPlacing({ at: null, carry });
   };
@@ -370,6 +445,7 @@ export default function App() {
   const escRef = useRef<() => boolean>(() => false);
   escRef.current = () => {
     if (pie) { setPie(null); return true; }
+    if (dictating) { setDictating(null); return true; }
     if (placing) { cancelPin(); return true; }
     if (spotId) { close(); return true; }
     return false;
@@ -519,8 +595,8 @@ export default function App() {
   ];
   const spotMenu = (s: SpotDef): PieItem[] => {
     const v = viewRef.current, n = items.filter(i => i.spotId === s.id).length;
-    const list: PieItem[] = [{ label: 'Look inside', hint: count(items, s.id), run: () => showSpot(s.id) }];
-    if (v?.canOpen(s.id)) { const open = v.isOpen(s.id); list.push({ label: open ? 'Close' : 'Open', run: () => v.setOpen(s.id, !open) }); }
+    const list: PieItem[] = [{ label: 'Look inside', hint: count(items, s.id), run: () => lookInside(s.id) }];
+    if (v?.canOpen(s.id)) { const open = v.isOpen(s.id); list.push({ label: open ? 'Close' : 'Open', run: () => { if (lookedIn.current === s.id) { clearTimeout(lookT.current); lookedIn.current = null; } v.setOpen(s.id, !open); } }); }
     list.push(
       { label: 'Add a thing', run: () => { showSpot(s.id); setCardMode('add'); } },
       { label: 'Rename', run: () => { showSpot(s.id); setCardMode('rename'); } },
@@ -549,7 +625,7 @@ export default function App() {
   const typing = !!query.trim();
 
   return (
-    <div className={`app find${typing || searching ? ' typing' : ''}${spot || placing?.at ? ' has-spot' : ''}${placing ? ' placing' : ''}`}>
+    <div className={`app find${typing || searching ? ' typing' : ''}${spot || placing?.at || dictating ? ' has-spot' : ''}${placing ? ' placing' : ''}`}>
       <div className="stage" ref={stageRef} aria-label="3D view of the house" />
       {ready && v && (
         <Markers
@@ -580,6 +656,8 @@ export default function App() {
           <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
           <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom.</p>
           <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
+          {micOk && <p className="how">Or tap the mic and say it: <b>gloves, scarf and hat in the wardrobe</b>.</p>}
+          {email && !offline && <SetPassword />}
           <button className="pill" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
         </section>
       )}
@@ -626,7 +704,9 @@ export default function App() {
               placeholder={wide() ? 'Find, or add: boots → shoe rack' : 'Find, or add something'} aria-label="Find something, or add it with thing → place"
               autoComplete="off" enterKeyHint="go" spellCheck={false}
             />
-            {query && <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>}
+            {query
+              ? <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>
+              : micBtn && <button type="button" className="clear mic" aria-label="Say where you put something" title="Say where you put something" onClick={startDictate}><MicIcon /></button>}
           </form>
           {(typing || (searching && !spot)) && (
             <div className="results" onPointerDown={e => e.preventDefault()} onBlur={leaveSearch}>
@@ -744,6 +824,12 @@ export default function App() {
 
       {placing?.at ? (
         <NewPin key="new" where={where(NEW_PIN)} carry={items.find(i => i.id === placing.carry) ?? null} onSave={savePin} onCancel={cancelPin} />
+      ) : dictating ? (
+        <DictateCard
+          key={String(dictating.id)} listener={dictating} again={() => new Listener()}
+          spots={spots} items={items} levelOf={levelOf} placeOf={placeOf}
+          onSave={saveHeard} onCancel={() => setDictating(null)}
+        />
       ) : spot && !typing ? (
         <SpotCard
           key={spot.id}
@@ -930,11 +1016,23 @@ function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse
 // code in it: Supabase only lets you change the template with your own email sender (Mimi, Dec 4).
 const CODE_IN_EMAIL = false;
 
+// opened from the home screen (an iPhone keeps that app's logins apart from Safari's, so a login link can't reach it)
+const homeApp = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+
 function Login(p: { onClose: () => void; onSent: () => void }) {
   const [mail, setMail] = useState('');
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'checking'>('idle');
   const [err, setErr] = useState('');
   const [code, setCode] = useState('');
+  const [withPw, setWithPw] = useState(homeApp);   // the home-screen app: the password straight away
+  const [pw, setPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const logIn = async () => {
+    setBusy(true); setErr('');
+    try { p.onSent(); const m = await loadSupa(); await m.logInWithPassword(mail.trim(), pw); }   // logged in: the page takes it from here
+    catch (e) { setErr(String((e as Error).message || e)); }
+    setBusy(false);
+  };
   const send = async () => {
     setState('sending'); setErr('');
     try { const m = await loadSupa(); await m.sendLoginLink(mail.trim()); setState('sent'); p.onSent(); }
@@ -961,11 +1059,15 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
             </>}
           </form>
         ) : (
-          <form onSubmit={e => { e.preventDefault(); if (mail.includes('@')) send(); }}>
-            <p className="hint">For people who live here. We email you a link, no password.</p>
-            <input type="email" required autoFocus value={mail} onChange={e => setMail(e.target.value)} placeholder="you@example.com" aria-label="Email" autoComplete="email" />
+          <form onSubmit={e => { e.preventDefault(); if (!mail.includes('@')) return; if (withPw) { if (pw) logIn(); } else send(); }}>
+            <p className="hint">{withPw ? 'For people who live here.' : 'For people who live here. We email you a link, no password.'}</p>
+            <input type="email" required autoFocus value={mail} onChange={e => setMail(e.target.value)} placeholder="you@example.com" aria-label="Email" autoComplete={withPw ? 'username' : 'email'} />
+            {withPw && <input type="password" required value={pw} onChange={e => setPw(e.target.value)} placeholder="Password" aria-label="Password" autoComplete="current-password" />}
             {err && <p className="err" role="alert">{err}</p>}
-            <button className="pill" disabled={state === 'sending'}>{state === 'sending' ? 'Sending…' : 'Send me a link'}</button>
+            {withPw
+              ? <button className="pill" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
+              : <button className="pill" disabled={state === 'sending'}>{state === 'sending' ? 'Sending…' : 'Send me a link'}</button>}
+            <button type="button" className="link" onClick={() => { setWithPw(w => !w); setErr(''); }}>{withPw ? 'Email me a link instead' : 'Use my password'}</button>
           </form>
         )}
       </div>
@@ -973,6 +1075,33 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
   );
 }
 
+// In the ? card when you're logged in: a password for the app on the home screen (see logInWithPassword)
+function SetPassword() {
+  const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState('');
+  const [show, setShow] = useState(false);   // no second box to type it again: see it instead
+  const [state, setState] = useState<'idle' | 'saving' | 'done'>('idle');
+  const [err, setErr] = useState('');
+  const save = async () => {
+    setState('saving'); setErr('');
+    try { const m = await loadSupa(); await m.setPassword(pw); setState('done'); setPw(''); }
+    catch (e) { setErr(String((e as Error).message || e)); setState('idle'); }
+  };
+  if (state === 'done') return <p className="how">Password saved. Log in with it in the app on your home screen.</p>;
+  if (!open) return <p className="how">On the home screen of an iPhone? That app needs a password: <button className="link" onClick={() => setOpen(true)}>Set a password</button></p>;
+  return (
+    <form className="setpw" onSubmit={e => { e.preventDefault(); if (pw.length >= 8) save(); }}>
+      <label><span>New password</span>
+        <span className="pwrow">
+          <input type={show ? 'text' : 'password'} autoFocus value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" minLength={8} placeholder="8 letters or more" />
+          <button type="button" className="link" onClick={() => setShow(v => !v)}>{show ? 'Hide' : 'Show'}</button>
+        </span>
+      </label>
+      {err && <p className="err" role="alert">{err}</p>}
+      <button className="pill" disabled={state === 'saving' || pw.length < 8}>{state === 'saving' ? 'Saving…' : 'Save password'}</button>
+    </form>
+  );
+}
 
 // ---------- find my stuff ----------
 // The castle estate round the house (Mimi, Dec 4): loads the first time you tap it, then glides up and out over
