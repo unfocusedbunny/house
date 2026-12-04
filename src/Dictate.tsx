@@ -24,7 +24,9 @@ export const canDictate = () => typeof window !== 'undefined' && !!Ctor();
 
 type Heard = { text: string; done: boolean; error: string | null };
 /** One go at listening. Made straight from the tap (an iPhone only lets a page listen right after a tap). */
+let ids = 0;
 export class Listener {
+  readonly id = ++ids;
   private rec: Rec | null = null;
   private subs = new Set<() => void>();
   state: Heard = { text: '', done: false, error: null };
@@ -90,7 +92,9 @@ export function DictateCard(p: {
   useEffect(() => () => listener.cancel(), [listener]);   // closing the card stops the mic
 
   const tryAgain = () => { const l = p.again(); if (!l) return; setLines(null); setSid(null); setRanked([]); setListener(l); };
+  // (a spot deleted meanwhile, maybe on the other phone, counts as not picked)
   const spot = sid ? p.spots.find(s => s.id === sid) : undefined;
+  const at = spot ? spot.id : null;
   // the spots by floor and room, for the "Goes in" list
   const { spots, placeOf } = p;
   const groups = useMemo(() => {
@@ -105,7 +109,7 @@ export function DictateCard(p: {
     return { options, move: use === 'new' ? null : options.find(o => o.id === use) ?? null };
   };
   const ready = (lines ?? []).filter(l => l.name.trim());
-  const save = () => { if (sid && ready.length) p.onSave(ready.map(l => ({ name: l.name.trim(), move: lineInfo(l).move })), sid); };
+  const save = () => { if (at && ready.length) p.onSave(ready.map(l => ({ name: l.name.trim(), move: lineInfo(l).move })), at); };
   const edit = (key: number, patch: Partial<Line>) => setLines(ls => ls!.map(l => (l.key === key ? { ...l, ...patch } : l)));
 
   const listening = !lines;
@@ -138,7 +142,7 @@ export function DictateCard(p: {
           <ul className="said">
             {lines!.map(l => {
               const { options, move } = lineInfo(l);
-              const there = move && move.spotId === sid;
+              const there = move && move.spotId === at;
               return (
                 <li key={l.key}>
                   <div className="line">
@@ -158,8 +162,8 @@ export function DictateCard(p: {
           </ul>
           {!lines!.length && <p className="hint">Nothing left to save. Try again?</p>}
           <label className="goes"><span>Goes in</span>
-            <select value={sid ?? ''} onChange={e => setSid(e.target.value || null)}>
-              {!sid && <option value="">Pick a spot…</option>}
+            <select value={at ?? ''} onChange={e => setSid(e.target.value || null)}>
+              {!at && <option value="">Pick a spot…</option>}
               {groups.map(([g, ss]) => (
                 <optgroup key={g} label={g}>{ss.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</optgroup>
               ))}
@@ -173,7 +177,7 @@ export function DictateCard(p: {
           )}
           <div className="row-btns">
             <button type="button" className="link" onClick={tryAgain}>Say it again</button>
-            <button className="pill" disabled={!sid || !ready.length}>{ready.length > 1 ? `Save ${ready.length} things` : 'Save'}</button>
+            <button className="pill" disabled={!at || !ready.length}>{ready.length > 1 ? `Save ${ready.length} things` : 'Save'}</button>
           </div>
         </form>
       )}

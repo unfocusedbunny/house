@@ -21,10 +21,10 @@ const stem = (w: string) =>
         : w;
 // Each emoji counts as a word of its own (Mimi, Dec 4: emoji in names), so 🎄 finds "🎄 Decorations". Skin tones and
 // the little emoji/text switch characters don't count, so 👍🏽 finds 👍.
-const EMOJI = /\p{Extended_Pictographic}/gu;
+const EMOJI = /\p{Regional_Indicator}{2}|\p{Extended_Pictographic}/gu;   // (flags are two regional letters)
 const clean = (s: string) =>
   s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(EMOJI, ' $& ')
-    .replace(/[^\p{L}\p{N}\p{Extended_Pictographic} ]+/gu, ' ').split(/\s+/).filter(Boolean);
+    .replace(/[^\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator} ]+/gu, ' ').split(/\s+/).filter(Boolean);
 // letters in any language, and emoji; other symbols drop out. Accents don't count, so "Kuche" finds "Küche"
 export const words = (s: string) => clean(s).filter(w => !STOP.has(w)).map(stem);
 
@@ -147,7 +147,7 @@ export const sameName = (a: string, b: string) => words(a).join(' ') === words(b
 // It never saves by itself: the app shows what it understood first, to fix with a tap.
 // (An AI step could slot in here later: same input, same answer, for the sentences these rules get wrong.)
 const PLACE_WORD = /\b(?:in front of|on top of|next to|in|into|inside|on|onto|under|underneath|beneath|behind|beside|at|to|by)\b/gi;
-const FILLER = new Set(['ok', 'okay', 'so', 'um', 'umm', 'uh', 'erm', 'right', 'alright', 'and', 'then', 'also', 'just', 'now', 'oh']);
+const FILLER = new Set(['ok', 'okay', 'so', 'um', 'umm', 'uh', 'erm', 'alright', 'and', 'then', 'also', 'just', 'now', 'oh']);
 const WHO = new Set(['i', "i've", 'ive', "i'm", 'im', "i'll", 'ill', "i'd", 'we', "we've", 'weve', "we're", "we'll", 'you', "you've"]);
 const AUX = new Set(['have', 'has', 'had', 'just', 'already', 'also', 'will', 'did', 'went', 'and', 'finally']);
 const VERB = new Set(['put', 'puts', 'putting', 'placed', 'place', 'placing', 'left', 'leave', 'leaving', 'stored', 'store', 'storing',
@@ -155,21 +155,23 @@ const VERB = new Set(['put', 'puts', 'putting', 'placed', 'place', 'placing', 'l
   'tucked', 'tuck', 'threw', 'throw', 'popped', 'pop', 'brought', 'bring', 'took', 'take', 'filed', 'file', 'packed', 'pack']);
 // starting straight with one of these is fine ("put the drill in…"); "left" only counts after "I" ("left shoe" stays)
 const START_VERB = new Set(['put', 'place', 'move', 'store', 'stash', 'stick', 'keep', 'hang', 'tuck', 'pop', 'drop', 'file', 'pack']);
-const ARTICLE = new Set(['the', 'my', 'our', 'a', 'an', 'some', 'his', 'her', 'their', 'your', 'this', 'these', 'those', 'that', 'both', 'all', 'away', 'back']);
+const ARTICLE = new Set(['the', 'my', 'our', 'a', 'an', 'some', 'his', 'her', 'their', 'your', 'this', 'these', 'those', 'that', 'both']);
 const TAIL = new Set(['away', 'back', 'there', 'here', 'now', 'is', 'are', 'was', 'were', 'go', 'goes', 'went', 'belong', 'belongs', 'live', 'lives',
-  'stay', 'stays', 'up', 'down', 'again', 'too', 'right', 'just', 'safely', 'please']);
+  'stay', 'stays', 'again', 'too', 'just', 'safely', 'please']);
 
 // "attic drawers two" = "attic drawers 2"
 const NUM: Record<string, string> = { one: '1', first: '1', two: '2', second: '2', three: '3', third: '3', four: '4', fourth: '4' };
 const digits = (s: string) => s.replace(/\b(one|first|two|second|three|third|four|fourth)\b/gi, m => NUM[m.toLowerCase()]);
 
+const BACK = new Set(['away', 'back']);   // "put away the boots", "put back my keys"
 const low = (w: string) => w.toLowerCase().replace(/[.,!?;:]+$/, '');
 function tidyThing(s: string, first: boolean) {
   const w = s.trim().split(/\s+/).filter(Boolean);
   const drop = (set: Set<string>) => { let n = 0; while (w.length > 1 && set.has(low(w[0]))) { w.shift(); n++; } return n; };
   if (first) {
     drop(FILLER);
-    if (drop(WHO)) { drop(AUX); drop(VERB); } else if (w.length > 1 && START_VERB.has(low(w[0]))) w.shift();
+    // "put the drill…" starts with a verb, "stick blender" doesn't: only a verb with "the", "my"… after it goes
+    if (drop(WHO)) { drop(AUX); drop(VERB); drop(BACK); } else if (w.length > 2 && START_VERB.has(low(w[0])) && (ARTICLE.has(low(w[1])) || BACK.has(low(w[1])))) { w.shift(); drop(BACK); }
   }
   drop(ARTICLE);
   while (w.length > 1 && TAIL.has(low(w[w.length - 1]))) w.pop();

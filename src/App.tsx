@@ -90,9 +90,15 @@ export default function App() {
   // ---------- login: the real list replaces the demo while someone is logged in ----------
   const real = useRef<{ store: Store & { stop(): void }; userId: string } | null>(null);
   const authOn = useRef(false);
+  // what "Look inside" opened (and its timer), so it shuts again when you move on
+  const lookedIn = useRef<string | null>(null);
+  const lookT = useRef(0);
   const closeAll = useCallback(() => {
-    setSpotId(null); setItemId(null); setPlacing(null); setPie(null); setEditId(null); setCardMode('list');
+    setSpotId(null); setItemId(null); setPlacing(null); setPie(null); setEditId(null); setCardMode('list'); setDictating(null);
     const v = viewRef.current;
+    clearTimeout(lookT.current);
+    if (v && lookedIn.current) v.setOpen(lookedIn.current, false);
+    lookedIn.current = null;
     if (v) { v.placing = false; v.focusSpot(null); }
   }, []);
   const toDemo = useCallback(() => {
@@ -271,6 +277,7 @@ export default function App() {
   const go = (sid: string, iid: string | null = null) => {
     const v = viewRef.current;
     shutLooked(sid);
+    setDictating(null);
     setSpotId(sid); setItemId(iid); setQuery(''); setPlacing(null); setPie(null); setEditId(null); setCardMode('list');
     inputRef.current?.blur();
     if (v) { v.placing = false; v.insets = cardInsets(); v.focusSpot(sid, true); }
@@ -291,14 +298,12 @@ export default function App() {
   };
   // "Look inside" (Mimi, Dec 4): fly in close to it and open its doors and drawers; they shut again when you
   // close the card or open another spot (doors you opened yourself stay as you left them)
-  const lookedIn = useRef<string | null>(null);
-  const lookT = useRef(0);
   const shutLooked = (keep: string | null = null) => {
-    clearTimeout(lookT.current);
     const was = lookedIn.current;
-    if (!was || was === keep) return;
+    if (was && was === keep) return;   // still looking inside it (its doors may still be about to open)
+    clearTimeout(lookT.current);
     lookedIn.current = null;
-    viewRef.current?.setOpen(was, false);
+    if (was) viewRef.current?.setOpen(was, false);
   };
   const lookInside = (id: string) => {
     const v = viewRef.current;
@@ -334,6 +339,7 @@ export default function App() {
 
   // ---------- saying it (the mic) ----------
   const micOk = canDictate() && (!!email || MIC_DEMO) && !offline;
+  const micBtn = micOk && !dictating;   // one go at a time
   // the listening starts right here in the tap (an iPhone only lets a page listen straight after a tap)
   const startDictate = () => { const l = new Listener(); close(); setQuery(''); inputRef.current?.blur(); setSearching(false); setDictating(l); };
   const saveHeard = async (lines: Saved[], sid: string) => {
@@ -356,11 +362,13 @@ export default function App() {
     const names = [...added.map(i => i.name), ...moved.map(m => m.it.name)];
     const what = names.length === 1 ? `“${names[0]}”` : names.length === 2 ? `“${names[0]}” and “${names[1]}”` : `${names.length} things`;
     const verb = !moved.length ? 'Added' : !added.length ? 'Moved' : 'Put';
-    if (err) say(names.length ? `${verb} ${what}, then: ${err}` : err);
-    else if (names.length) say(`${verb} ${what} to ${label(sid)}`, () => {
+    const undo = () => {
       setToast(null);
       safely(Promise.all([...added.map(i => store.remove(i.id)), ...moved.filter(m => spotOfRef.current.has(m.from)).map(m => store.move(m.it.id, m.from))]));
-    });
+    };
+    const left = lines.length - lines.filter(l => l.move?.spotId === sid).length - names.length;   // not saved
+    if (err) say(names.length ? `${verb} ${what}; ${left === 1 ? 'one more' : `${left} more`} didn’t save: ${err}` : err, names.length ? undo : undefined);
+    else if (names.length) say(`${verb} ${what} to ${label(sid)}`, undo);
     go(sid, added[0]?.id ?? moved[0]?.it.id ?? lines[0]?.move?.id ?? null);
   };
 
@@ -410,7 +418,7 @@ export default function App() {
   const startPin = (carry?: string) => {
     const v = viewRef.current;
     if (!v) return;
-    close(); setQuery('');
+    close(); setQuery(''); setDictating(null);
     v.placing = true;
     setPlacing({ at: null, carry });
   };
@@ -588,7 +596,7 @@ export default function App() {
   const spotMenu = (s: SpotDef): PieItem[] => {
     const v = viewRef.current, n = items.filter(i => i.spotId === s.id).length;
     const list: PieItem[] = [{ label: 'Look inside', hint: count(items, s.id), run: () => lookInside(s.id) }];
-    if (v?.canOpen(s.id)) { const open = v.isOpen(s.id); list.push({ label: open ? 'Close' : 'Open', run: () => v.setOpen(s.id, !open) }); }
+    if (v?.canOpen(s.id)) { const open = v.isOpen(s.id); list.push({ label: open ? 'Close' : 'Open', run: () => { if (lookedIn.current === s.id) { clearTimeout(lookT.current); lookedIn.current = null; } v.setOpen(s.id, !open); } }); }
     list.push(
       { label: 'Add a thing', run: () => { showSpot(s.id); setCardMode('add'); } },
       { label: 'Rename', run: () => { showSpot(s.id); setCardMode('rename'); } },
@@ -698,7 +706,7 @@ export default function App() {
             />
             {query
               ? <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>
-              : micOk && <button type="button" className="clear mic" aria-label="Say where you put something" title="Say where you put something" onClick={startDictate}><MicIcon /></button>}
+              : micBtn && <button type="button" className="clear mic" aria-label="Say where you put something" title="Say where you put something" onClick={startDictate}><MicIcon /></button>}
           </form>
           {(typing || (searching && !spot)) && (
             <div className="results" onPointerDown={e => e.preventDefault()} onBlur={leaveSearch}>
@@ -818,7 +826,7 @@ export default function App() {
         <NewPin key="new" where={where(NEW_PIN)} carry={items.find(i => i.id === placing.carry) ?? null} onSave={savePin} onCancel={cancelPin} />
       ) : dictating ? (
         <DictateCard
-          listener={dictating} again={() => new Listener()}
+          key={String(dictating.id)} listener={dictating} again={() => new Listener()}
           spots={spots} items={items} levelOf={levelOf} placeOf={placeOf}
           onSave={saveHeard} onCancel={() => setDictating(null)}
         />
@@ -1022,7 +1030,8 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
   const logIn = async () => {
     setBusy(true); setErr('');
     try { p.onSent(); const m = await loadSupa(); await m.logInWithPassword(mail.trim(), pw); }   // logged in: the page takes it from here
-    catch (e) { setErr(String((e as Error).message || e)); setBusy(false); }
+    catch (e) { setErr(String((e as Error).message || e)); }
+    setBusy(false);
   };
   const send = async () => {
     setState('sending'); setErr('');
@@ -1070,6 +1079,7 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
 function SetPassword() {
   const [open, setOpen] = useState(false);
   const [pw, setPw] = useState('');
+  const [show, setShow] = useState(false);   // no second box to type it again: see it instead
   const [state, setState] = useState<'idle' | 'saving' | 'done'>('idle');
   const [err, setErr] = useState('');
   const save = async () => {
@@ -1082,7 +1092,10 @@ function SetPassword() {
   return (
     <form className="setpw" onSubmit={e => { e.preventDefault(); if (pw.length >= 8) save(); }}>
       <label><span>New password</span>
-        <input type="password" autoFocus value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" minLength={8} placeholder="8 letters or more" />
+        <span className="pwrow">
+          <input type={show ? 'text' : 'password'} autoFocus value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" minLength={8} placeholder="8 letters or more" />
+          <button type="button" className="link" onClick={() => setShow(v => !v)}>{show ? 'Hide' : 'Show'}</button>
+        </span>
       </label>
       {err && <p className="err" role="alert">{err}</p>}
       <button className="pill" disabled={state === 'saving' || pw.length < 8}>{state === 'saving' ? 'Saving…' : 'Save password'}</button>

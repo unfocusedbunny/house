@@ -65,7 +65,7 @@ export async function logInWithPassword(email: string, password: string) {
 }
 export async function setPassword(password: string) {
   const { error } = await supa().auth.updateUser({ password });
-  if (error) throw new Error(/same/i.test(error.message) ? 'That’s already your password.' : error.message);
+  if (error) throw new Error(/same|different/i.test(error.message) ? 'That’s already your password.' : error.message);
 }
 
 // only this device logs out; the phone stays logged in when the laptop logs out
