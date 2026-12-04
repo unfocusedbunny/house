@@ -107,8 +107,9 @@ export class HouseView {
   onFrame?: () => void;   // after each drawn frame (the dots on the spots follow the house)
   onPlace?: (p: PinDef | null) => void;   // "Drop a pin": where you tapped (null: nothing solid there)
   placing = false;
-  // how much of the screen the find card covers (px), so a found spot lands in the part you can still see
-  insets = { right: 0, bottom: 0 };
+  // how much of the screen the find card (and the search bar on top) covers (px), so a found spot lands in
+  // the part you can still see
+  insets = { right: 0, bottom: 0, top: 0 };
 
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -470,18 +471,21 @@ export class HouseView {
     // indoors: show its floor with the walls cut away; in the attic, take the roof off so the eaves are clear
     if (s.indoor) { this.state.level = s.level; this.state.walls = s.level === 2 ? 'down' : 'cut'; }
     if (fly) {
-      const el = THREE.MathUtils.degToRad(s.el ?? (s.indoor ? 50 : 34));
+      // the attic is low and open (roof off, beams out of the way): come in closer and lower, so the drawer
+      // fills the view and you see its front, not the whole attic from above (review, Dec 4)
+      const attic = s.indoor && s.level === 2;
+      const el = THREE.MathUtils.degToRad(s.el ?? (attic ? 40 : s.indoor ? 50 : 34));
       const tall = this.camera.aspect < 0.8 ? 1.35 : 1;   // phones: step back a bit to keep the room around it
-      const dist = Math.max(18, s.box.getSize(new THREE.Vector3()).length() * 3) * tall;
+      const dist = Math.max(attic ? 12.5 : 18, s.box.getSize(new THREE.Vector3()).length() * 3) * tall;
       const dir = new THREE.Vector3(s.front.x * Math.cos(el), Math.sin(el), s.front.z * Math.cos(el));
       const t1v = s.centre.clone(), p1 = s.centre.clone().addScaledVector(dir, dist);
       // the find card covers part of the screen: slide the view so the spot sits in the middle of what's left
-      const { right, bottom } = this.insets;
-      if (right || bottom) {
+      const { right, bottom, top } = this.insets;
+      if (right || bottom || top) {
         const mpp = (2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / (this.el.clientHeight || 1);   // metres per pixel there
         const side = new THREE.Vector3().crossVectors(_a.copy(dir).negate(), _b.set(0, 1, 0)).normalize();
         const up = new THREE.Vector3().crossVectors(side, _a.copy(dir).negate()).normalize();
-        const off = side.multiplyScalar((right / 2) * mpp).addScaledVector(up, -(bottom / 2) * mpp);
+        const off = side.multiplyScalar((right / 2) * mpp).addScaledVector(up, -((bottom - top) / 2) * mpp);
         t1v.add(off); p1.add(off);
       }
       this.flight = { t0: performance.now(), dur: 950, p0: this.camera.position.clone(), t0v: this.controls.target.clone(), t1v, p1 };
@@ -632,8 +636,10 @@ export class HouseView {
     const c = this.controls;
     c.enableDamping = false; c.update(); c.enableDamping = true;   // drop any leftover spin / slide
     const az = THREE.MathUtils.degToRad(-135), el = THREE.MathUtils.degToRad(30);
-    // far enough that the whole house fits the width, also on a tall phone screen
-    const r = Math.max(46, 12.5 / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect));
+    // far enough that the whole house fits the width, also on a tall phone screen (a phone gets less margin
+    // round it, so the house isn't small under the big tree: review, Dec 4)
+    const half = this.camera.aspect < 0.8 ? 8.6 : 12.5;
+    const r = Math.max(46, half / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect));
     const v = new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), -Math.cos(el) * Math.sin(az));
     this.camera.position.copy(CENTRE).addScaledVector(v, r);
     c.target.copy(CENTRE);
@@ -710,6 +716,8 @@ export class HouseView {
     this.vis(this.get('Level_UF'), st.level >= 1);
     this.vis(this.get('Level_Attic'), attic);
     this.vis(this.get('Roof'), attic && st.walls !== 'down');
+    // something found in the attic: the roof beams step aside so they don't cross the drawer (back when it closes)
+    this.vis(this.get('Attic_Trusses'), !(attic && st.walls === 'down' && this.focus?.indoor && this.focus.level === 2));
     const cam = this.camera.position, tg = this.controls.target;
     const camDir = _b.subVectors(cam, tg).setY(0).normalize();   // which way you look, flat on the ground
     // half roof: hide the slopes facing you, keep the back ones (attic stays readable)

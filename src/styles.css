@@ -186,6 +186,7 @@ svg { flex: none; }
 .chip small { color: var(--muted); font-weight: 700; margin-left: 4px; }
 .chip:hover { background: var(--paper-2); }
 .chip:active { transform: translateY(2px); box-shadow: none; }
+.chip.more { border-style: dashed; box-shadow: none; color: var(--muted); }
 .tag { font: 800 11.5px/1 var(--ui); font-style: normal; color: var(--ink); border: 1.5px solid #2e262266; border-radius: 8px; padding: 3px 6px; margin-left: 8px; vertical-align: 2px; white-space: nowrap; }
 @media (hover: none) { .row kbd { display: none; } }
 
@@ -264,7 +265,9 @@ svg { flex: none; }
   .mini { top: calc(8px + var(--st)); left: calc(16px + var(--sl)); right: calc(8px + var(--sr)); gap: 6px; }
   .mini h1 { flex: 1; font-size: 19px; white-space: normal; line-height: 1.05; }
   .mini h1 .sub { display: block; font-size: 15px; }   /* too long for one line on a phone: subtitle drops below */
-  .helpcard { top: calc(8px + var(--st) + 60px); left: calc(8px + var(--sl)); width: calc(100% - 16px - var(--sl) - var(--sr)); }
+  /* under the search row, not behind it (review, Dec 4); scrolls on a short phone */
+  .helpcard { top: calc(var(--st) + 120px); left: calc(8px + var(--sl)); width: calc(100% - 16px - var(--sl) - var(--sr));
+    max-height: calc(100% - var(--st) - var(--sb) - 136px); overflow: auto; overscroll-behavior: contain; }
   .wheel { transform: scale(.85); }
   .floors button { position: relative; }
   .wheel .kr::after, .dial button::after, .floors button::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }

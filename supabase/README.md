@@ -1,0 +1,20 @@
+# Database setup (Supabase)
+
+Run the files in order in Supabase → SQL Editor (paste, Run). Each one is safe to run again.
+
+1. `01_items.sql`: the list of things.
+2. `02_members.sql`: only the people on the members list can see or change it. Put your real emails in place
+   of the examples before running; they never go in this public repo.
+3. `03_spots.sql`: your own pins and new names for spots, and categories.
+4. `04_hidden_dots.sql`: hiding a spot's dot.
+
+## Login emails with a code
+
+The login box also takes the code from the email, for when an email app has already opened (and used up) the
+link, or the link opens in another browser. For the code to be in the email:
+
+Supabase → Authentication → Emails → **Magic Link** template → add this line, then Save:
+
+```html
+<p>Or type this code in the app: <b>{{ .Token }}</b></p>
+```

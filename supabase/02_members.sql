@@ -6,7 +6,7 @@ alter table public.members enable row level security;
 revoke all on table public.members from anon, authenticated;
 insert into public.members (email) values
   ('you@example.com'),
-  ('miguel@example.com')
+  ('partner@example.com')
 on conflict do nothing;
 
 create or replace function public.is_member() returns boolean
