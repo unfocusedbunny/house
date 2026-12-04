@@ -115,7 +115,7 @@ export function DictateCard(p: {
   const listening = !lines;
   const failed = listening && heard.done && !heard.text;
   return (
-    <section className="card dictate" aria-label="Say where you put it">
+    <section className="card glass dictate" aria-label="Say where you put it">
       <div className="grab" aria-hidden="true" />
       <div className="head">
         <div>
