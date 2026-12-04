@@ -28,7 +28,9 @@
   --ink: #2e2622; --paper: #ffffff; --ochre: #d8a03a; --roof: #a9533e; --hedge: #4c7738; --sky: #c9d3dc;
   --paper-2: #f1f2f4; --ochre-soft: #f6e6c4; --muted: #5d5550; --line: #d6d0c8; --focus: #2f5d9e;
   --stroke: 2.5px; --lift: 3px; --shadow: 0 var(--lift) 0 var(--ink);
-  --display: Fraunces, Georgia, serif; --ui: Nunito, system-ui, sans-serif; --hand: 'Playwrite DE LA', cursive;
+  /* emoji in names (Mimi, Dec 4): the phone's own colour emoji, never a black-and-white text one */
+  --emoji: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
+  --display: Fraunces, Georgia, serif, var(--emoji); --ui: Nunito, system-ui, sans-serif, var(--emoji); --hand: 'Playwrite DE LA', cursive;
   --side: 360px; --gap: 14px;
   --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px);
 }
@@ -177,6 +179,12 @@ svg { flex: none; }
 .dialog .pill { justify-content: center; align-self: stretch; }
 .dialog .hint { margin: 4px 0 2px; }
 .err { color: #9b2c1f; margin: 0; font-weight: 800; font-size: 15px; }
+.dialog form .link { align-self: center; font-size: 14px; color: var(--muted); }
+/* the ? card: a password for the home-screen app */
+.setpw { display: grid; gap: 8px; margin: 0 0 12px; }
+.setpw label { display: grid; gap: 4px; font: 800 13.5px var(--ui); color: var(--muted); }
+.setpw input { min-height: 44px; border: 2px solid var(--ink); border-radius: 12px; padding: 8px 10px; font: 700 16px var(--ui); background: #fff; color: var(--ink); }
+.setpw .pill { justify-self: start; }
 .x { border: 0; background: none; width: 44px; height: 44px; border-radius: 22px; font-size: 28px; line-height: 1; color: var(--ink); flex: none; }
 .x.small { width: 44px; height: 44px; font-size: 22px; margin-left: 4px; }
 .x:hover { background: var(--paper-2); }
@@ -256,6 +264,26 @@ svg { flex: none; }
 .iconbtn { width: 44px; height: 44px; border: 0; background: none; border-radius: 50%; display: grid; place-items: center; font: 400 28px/1 var(--ui); color: var(--ink); padding: 0; }
 .iconbtn:hover { background: var(--paper-2); }
 .iconbtn .ico { width: 20px; height: 20px; }
+/* the mic (Mimi, Dec 4): in the search box while it's empty; then a card to check what it heard */
+.clear.mic { display: grid; place-items: center; color: var(--ink); }
+.clear.mic .ico { width: 21px; height: 21px; }
+.dictate .live { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 12px; font: 700 18px/1.35 var(--ui); min-height: 50px; }
+.dictate .live .mic { flex: none; margin-top: 1px; color: var(--roof); animation: listen 1.2s ease-in-out infinite; }
+.dictate .live.wait { color: var(--muted); }
+@keyframes listen { 50% { transform: scale(1.18); } }
+.dictate .hint { margin: 10px 0 14px; }
+.dictate .row-btns { display: flex; justify-content: space-between; align-items: center; }
+.dictate .pill { display: inline-flex; align-items: center; gap: 6px; }
+.dictate .sub q { font-style: italic; }
+.said { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.said .line { display: flex; gap: 4px; align-items: center; }
+.said .line input { flex: 1; }
+.said select { margin-top: 6px; }
+.said .meta { display: block; margin: 4px 0 0 4px; color: var(--muted); font: 600 13px/1.3 var(--ui); }
+.heard .goes { margin-top: 4px; }
+.heard .where { margin: -4px 0 0 86px; color: var(--muted); font: 700 13.5px var(--ui); }
+.heard .chips { padding: 0; align-items: center; }
+.heard .chips .lead { font: 800 13.5px var(--ui); color: var(--muted); margin-right: 2px; }
 .namefield { flex: 1; }
 .namefield input { width: 100%; font: 650 21px var(--display); border: 2px solid var(--ink); border-radius: 12px; padding: 6px 10px; background: #fff; }
 .things { list-style: none; margin: 4px 0 10px; padding: 0; }

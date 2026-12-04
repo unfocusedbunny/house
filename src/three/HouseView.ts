@@ -69,7 +69,7 @@ type Crown = { obj: THREE.Object3D; meshes: THREE.Mesh[]; ghosts: THREE.Mesh[]; 
 type InWall = { fl: string; full: THREE.Object3D; stub?: THREE.Object3D; c: THREE.Vector3; n: THREE.Vector3 };
 type Spot = {
   id: string; obj?: THREE.Object3D; box: THREE.Box3; centre: THREE.Vector3; mark: THREE.Vector3; level: Level; indoor: boolean;
-  wall?: InWall | { full: THREE.Object3D; stub?: THREE.Object3D }; front: THREE.Vector3; mats: THREE.MeshStandardMaterial[]; el?: number;
+  wall?: InWall | { full: THREE.Object3D; stub?: THREE.Object3D }; front: THREE.Vector3; mats: THREE.MeshStandardMaterial[]; el?: number; near?: number;
 };
 type Part = { name: string; file: string; bytes: number; wait?: boolean; lazy?: boolean };
 
@@ -160,7 +160,7 @@ export class HouseView {
   private disposed = false;
   private pointers = new Set<number>();
   private multi = false;
-  private spotList: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number } }[] = [];
+  private spotList: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number; near?: number } }[] = [];
   private slow = 0;
   private inkMat = makeShellMat();
   private look: Look = appLook('ink');
@@ -452,7 +452,7 @@ export class HouseView {
   get(n: string) { return this.names.get(n); }
 
   // ---------- spots (findable storage places) ----------
-  registerSpots(list: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number } }[]): SpotInfo[] {
+  registerSpots(list: { id: string; object: string; view?: { from?: 'N' | 'S' | 'E' | 'W'; el?: number; near?: number } }[]): SpotInfo[] {
     this.spotList = list;
     const out: SpotInfo[] = [];
     for (const s of list) {
@@ -494,13 +494,14 @@ export class HouseView {
         mesh.material = Array.isArray(mesh.material) ? own : own[0];
       });
       const mark = new THREE.Vector3(centre.x, box.max.y, centre.z);   // the dot sits on top of it
-      this.spots.set(s.id, { id: s.id, obj, box, centre, mark, level, indoor, wall, front, mats, el: s.view?.el });
+      this.spots.set(s.id, { id: s.id, obj, box, centre, mark, level, indoor, wall, front, mats, el: s.view?.el, near: s.view?.near });
       out.push({ id: s.id, level, indoor, found: true });
     }
     return out;
   }
 
-  focusSpot(id: string | null, fly = true) {
+  /** Light up a spot (and fly to it). `near`: "Look inside", so close that it fills the view. */
+  focusSpot(id: string | null, fly = true, near = false) {
     const s = id ? this.spots.get(id) ?? null : null;
     this.focus = s;
     this.glow();
@@ -511,10 +512,16 @@ export class HouseView {
       // the attic is low and open (roof off, beams out of the way): come in closer and lower, so the drawer
       // fills the view and you see its front, not the whole attic from above (review, Dec 4)
       const attic = s.indoor && s.level === 2;
-      const el = THREE.MathUtils.degToRad(s.el ?? (attic ? 40 : s.indoor ? 50 : 34));
+      const deg = s.el ?? (attic ? 40 : s.indoor ? 50 : 34);
+      // looking inside: lower, so you see into it and not only its top (never closer than the camera may go)
+      const el = THREE.MathUtils.degToRad(!near ? deg : s.near ?? (s.el === undefined ? Math.min(deg, attic ? 32 : 38) : deg));
       const tall = this.camera.aspect < 0.8 ? 1.35 : 1;   // phones: step back a bit to keep the room around it
-      const dist = Math.max(attic ? 12.5 : 18, s.box.getSize(new THREE.Vector3()).length() * 3) * tall;
-      const dir = new THREE.Vector3(s.front.x * Math.cos(el), Math.sin(el), s.front.z * Math.cos(el));
+      const size = s.box.getSize(new THREE.Vector3()).length();
+      const dist = near ? Math.max(this.controls.minDistance + 0.5, size * 2.2) * tall
+        : Math.max(attic ? 12.5 : 18, size * 3) * tall;
+      // looking inside: from the side its doors and drawers open to
+      const front = (near && id && this.openFace(id)) || s.front;
+      const dir = new THREE.Vector3(front.x * Math.cos(el), Math.sin(el), front.z * Math.cos(el));
       const t1v = s.centre.clone(), p1 = s.centre.clone().addScaledVector(dir, dist);
       // the find card covers part of the screen: slide the view so the spot sits in the middle of what's left
       const { right, bottom, top } = this.insets;
@@ -1031,6 +1038,24 @@ export class HouseView {
     const out: Mover[] = [], o = this.spots.get(id)?.obj;
     o?.traverse(k => { const m = this.movers.get(k); if (m) out.push(m); });
     return out;
+  }
+  /** Which way a spot's doors and drawers face (the way they open), along x or z; null if it has none. */
+  openFace(id: string): THREE.Vector3 | null {
+    const s = this.spots.get(id);
+    if (!s) return null;
+    const sum = new THREE.Vector3(), c = new THREE.Vector3(), p = new THREE.Vector3(), ax = new THREE.Vector3(), sz = new THREE.Vector3();
+    for (const m of this.spotMovers(id)) {
+      m.box.getCenter(c);
+      if (m.path) { sum.add(m.path.getCenter(p).sub(c).setY(0).normalize()); continue; }   // a drawer: the way it slides out
+      // a door: the way its middle swings when it opens (it's thin that way: that's its front)
+      m.obj.getWorldPosition(p);
+      ax.copy(m.axis).transformDirection(m.obj.parent!.matrixWorld);
+      const swing = c.clone().sub(p).applyAxisAngle(ax, m.amount).add(p).sub(c);
+      m.box.getSize(sz);
+      if (sz.x < sz.z) sum.x += Math.sign(swing.x); else sum.z += Math.sign(swing.z);
+    }
+    if (Math.abs(sum.x) < 0.5 && Math.abs(sum.z) < 0.5) return null;
+    return Math.abs(sum.x) > Math.abs(sum.z) ? new THREE.Vector3(Math.sign(sum.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(sum.z));
   }
   canOpen(id: string) { return this.spotMovers(id).length > 0; }
   isOpen(id: string) { return this.spotMovers(id).some(m => m.to === 1); }

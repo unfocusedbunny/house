@@ -19,9 +19,13 @@ const stem = (w: string) =>
     : w.length > 4 && /(ss|x|z|ch|sh)es$/.test(w) ? w.slice(0, -2)
       : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') ? w.slice(0, -1)
         : w;
+// Each emoji counts as a word of its own (Mimi, Dec 4: emoji in names), so 🎄 finds "🎄 Decorations". Skin tones and
+// the little emoji/text switch characters don't count, so 👍🏽 finds 👍.
+const EMOJI = /\p{Extended_Pictographic}/gu;
 const clean = (s: string) =>
-  s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').split(/\s+/).filter(Boolean);
-// letters in any language (emoji and symbols drop out); accents don't count, so "Kuche" finds "Küche"
+  s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(EMOJI, ' $& ')
+    .replace(/[^\p{L}\p{N}\p{Extended_Pictographic} ]+/gu, ' ').split(/\s+/).filter(Boolean);
+// letters in any language, and emoji; other symbols drop out. Accents don't count, so "Kuche" finds "Küche"
 export const words = (s: string) => clean(s).filter(w => !STOP.has(w)).map(stem);
 
 /** What you typed, minus a question round it: "where did I put the tape measure" -> "tape measure". */
@@ -134,3 +138,73 @@ export function searchSpots(query: string, spots: SpotDef[]) {
 
 /** Two names for the same thing? ("Winter boots" and "winter boot") */
 export const sameName = (a: string, b: string) => words(a).join(' ') === words(b).join(' ') && words(a).length > 0;
+
+// ---------- saying it out loud (Mimi, Dec 4) ----------
+// The mic turns what you said into text; this works out what went where, any old way you put it:
+// "I put the winter boots away in the upstairs wardrobe", "gloves, scarf and hat in the wardrobe",
+// "the drill goes in the stair cupboard". Plain word rules, no AI: the place is the part after a little word like
+// "in" or "on" that best matches a spot; the things are what comes before it, split at commas and "and".
+// It never saves by itself: the app shows what it understood first, to fix with a tap.
+// (An AI step could slot in here later: same input, same answer, for the sentences these rules get wrong.)
+const PLACE_WORD = /\b(?:in front of|on top of|next to|in|into|inside|on|onto|under|underneath|beneath|behind|beside|at|to|by)\b/gi;
+const FILLER = new Set(['ok', 'okay', 'so', 'um', 'umm', 'uh', 'erm', 'right', 'alright', 'and', 'then', 'also', 'just', 'now', 'oh']);
+const WHO = new Set(['i', "i've", 'ive', "i'm", 'im', "i'll", 'ill', "i'd", 'we', "we've", 'weve', "we're", "we'll", 'you', "you've"]);
+const AUX = new Set(['have', 'has', 'had', 'just', 'already', 'also', 'will', 'did', 'went', 'and', 'finally']);
+const VERB = new Set(['put', 'puts', 'putting', 'placed', 'place', 'placing', 'left', 'leave', 'leaving', 'stored', 'store', 'storing',
+  'moved', 'move', 'moving', 'stuck', 'stick', 'hung', 'hang', 'hanging', 'dropped', 'drop', 'kept', 'keep', 'stashed', 'stash',
+  'tucked', 'tuck', 'threw', 'throw', 'popped', 'pop', 'brought', 'bring', 'took', 'take', 'filed', 'file', 'packed', 'pack']);
+// starting straight with one of these is fine ("put the drill in…"); "left" only counts after "I" ("left shoe" stays)
+const START_VERB = new Set(['put', 'place', 'move', 'store', 'stash', 'stick', 'keep', 'hang', 'tuck', 'pop', 'drop', 'file', 'pack']);
+const ARTICLE = new Set(['the', 'my', 'our', 'a', 'an', 'some', 'his', 'her', 'their', 'your', 'this', 'these', 'those', 'that', 'both', 'all', 'away', 'back']);
+const TAIL = new Set(['away', 'back', 'there', 'here', 'now', 'is', 'are', 'was', 'were', 'go', 'goes', 'went', 'belong', 'belongs', 'live', 'lives',
+  'stay', 'stays', 'up', 'down', 'again', 'too', 'right', 'just', 'safely', 'please']);
+
+// "attic drawers two" = "attic drawers 2"
+const NUM: Record<string, string> = { one: '1', first: '1', two: '2', second: '2', three: '3', third: '3', four: '4', fourth: '4' };
+const digits = (s: string) => s.replace(/\b(one|first|two|second|three|third|four|fourth)\b/gi, m => NUM[m.toLowerCase()]);
+
+const low = (w: string) => w.toLowerCase().replace(/[.,!?;:]+$/, '');
+function tidyThing(s: string, first: boolean) {
+  const w = s.trim().split(/\s+/).filter(Boolean);
+  const drop = (set: Set<string>) => { let n = 0; while (w.length > 1 && set.has(low(w[0]))) { w.shift(); n++; } return n; };
+  if (first) {
+    drop(FILLER);
+    if (drop(WHO)) { drop(AUX); drop(VERB); } else if (w.length > 1 && START_VERB.has(low(w[0]))) w.shift();
+  }
+  drop(ARTICLE);
+  while (w.length > 1 && TAIL.has(low(w[w.length - 1]))) w.pop();
+  return w.join(' ').replace(/^[,.;:\s]+|[,.;:\s]+$/g, '');
+}
+const splitThings = (s: string) =>
+  s.split(/\s*[,;]\s*|\s+(?:and also|and then|and|plus|as well as|&)\s+/i).map((t, i) => tidyThing(t, i === 0)).filter(t => words(t).length);
+
+export type Heard = { said: string; things: string[]; place: string; spot: SpotDef | null; ranked: { spot: SpotDef; score: number }[] };
+
+/** What a spoken (or typed) sentence puts where. `spot` is null when the place isn't clear: then ask, best guesses first. */
+export function hear(said: string, spots: SpotDef[], levelOf: (id: string) => Level | undefined): Heard {
+  const text = said.replace(/[’‘]/g, "'").replace(/[.!?\s]+$/, '').trim();
+  const typed = splitAdd(text);   // "boots → wardrobe" works here too
+  const cands = typed ? [{ thing: typed.item, place: typed.place }]
+    : [...text.matchAll(PLACE_WORD)].map(m => ({ thing: text.slice(0, m.index), place: text.slice(m.index! + m[0].length) }));
+  let best: (Heard & { score: number }) | null = null;
+  for (const c of cands) {
+    const things = splitThings(c.thing);
+    if (!things.length || !words(c.place).length) continue;
+    const ranked = rankSpots(digits(c.place), spots, levelOf);
+    const spot = confidentSpot(ranked);
+    // a clear spot beats a vague one; on a tie the earlier split wins ("hat on the shelf in the guest room")
+    const score = (spot ? 2 : 0) + (ranked[0]?.score ?? 0);
+    if (!best || score > best.score + 1e-6) best = { said, things, place: c.place.trim(), spot, ranked, score };
+  }
+  if (!best) return { said, things: splitThings(text), place: '', spot: null, ranked: [] };
+  return { said: best.said, things: best.things, place: best.place, spot: best.spot, ranked: best.ranked };
+}
+
+/** Things you already have that a spoken name could mean: the same name, or (when it's the only one) a closer
+ *  description of it ("boots" when there's only Winter boots). */
+export function sameThings(name: string, items: Item[]): { twin: Item | null; options: Item[] } {
+  const twin = items.find(i => sameName(i.name, name)) ?? null;
+  if (twin) return { twin, options: [twin] };
+  const f = findItems(name, items);
+  return { twin: null, options: f.partly ? [] : f.found.slice(0, 3) };
+}
