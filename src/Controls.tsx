@@ -35,10 +35,12 @@ export function Ico({ n, className = '' }: { n: IconName; className?: string }) 
   return <svg className={`ico ${className}`} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICON[n] }} />;
 }
 
-// ---------- the shutter sun: the app's own mark (loading, the round menu's middle, the sun slider's knob) ----------
-// wavy ink rays on ochre, a small sun in the middle; built once as a path
-function sunPath(rays: number, swirl = .32, hub = .2) {
-  const R = 50, r0 = R * hub, rm = R * .58, P = (a: number, r: number) => `${(50 + r * Math.cos(a)).toFixed(1)} ${(50 + r * Math.sin(a)).toFixed(1)}`;
+// ---------- the sun: the app's own mark (the round menu's middle, loading, the sun slider's knob) ----------
+// In the home-screen icon's colours (Mimi, Dec 4): red-orange swirls on sunny yellow, a white ring, a thin ink edge.
+// Built once as a path: swirled wedges from the little hub out to the yellow disc.
+const SUN = { disc: '#ffc93c', rays: '#ff4a1c', ring: '#ffffff', edge: '#2e2622' };
+function sunPath(rays: number, swirl = .32, hub = .24, R = 39) {
+  const r0 = R * hub, rm = R * .58, P = (a: number, r: number) => `${(50 + r * Math.cos(a)).toFixed(1)} ${(50 + r * Math.sin(a)).toFixed(1)}`;
   let d = '';
   for (let i = 0; i < rays; i += 2) {
     const a0 = (i / rays) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / rays) * 2 * Math.PI - Math.PI / 2;
@@ -46,10 +48,10 @@ function sunPath(rays: number, swirl = .32, hub = .2) {
   }
   return { d, r0 };
 }
-const SUN_BIG = sunPath(16), SUN_SMALL = sunPath(12), SUN_KNOB = sunPath(8, .2, .3);
-const sunSvg = (size: number, { d, r0 } = size > 40 ? SUN_BIG : SUN_SMALL) => {
-  const w = (2.2 * 100) / size;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 106 106"><circle cx="50" cy="50" r="50" fill="#d8a03a"/><path d="${d}" fill="#2e2622"/><circle cx="50" cy="50" r="${r0 + 1}" fill="#d8a03a" stroke="#2e2622" stroke-width="${w}"/><circle cx="50" cy="50" r="50" fill="none" stroke="#2e2622" stroke-width="${w * 1.2}"/></svg>`;
+const SUN_FACE = sunPath(14), SUN_KNOB = sunPath(10, .2, .3);   // seven swirls, like the icon; fewer on the little knob
+const sunSvg = (size: number, { d, r0 } = SUN_FACE) => {
+  const w = Math.max(1.6, 120 / size);   // the hub's outline: about a pixel and a bit at any size
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="${SUN.edge}"/><circle cx="50" cy="50" r="${50 - Math.max(2.5, 90 / size)}" fill="${SUN.ring}"/><circle cx="50" cy="50" r="39" fill="${SUN.disc}"/><path d="${d}" fill="${SUN.rays}"/><circle cx="50" cy="50" r="${r0}" fill="${SUN.disc}" stroke="${SUN.rays}" stroke-width="${w}"/></svg>`;
 };
 export function Sun({ size, className = '' }: { size: number; className?: string }) {
   const html = useMemo(() => sunSvg(size), [size]);
