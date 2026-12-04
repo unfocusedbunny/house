@@ -255,12 +255,7 @@ export class HouseView {
     onProgress(1);
     this.state.ready = true;
     this.emit();
-    if (this.intro) {   // the opening glide in (any drag or button stops it)
-      const t = this.controls.target;
-      this.flight = { t0: performance.now(), dur: 3400, p0: this.camera.position.clone(), p1: this.intro, t0v: t.clone(), t1v: t.clone(), soft: true };
-      this.intro = null;
-      this.kick();
-    }
+
     // bigger, less important parts (later: the surroundings) come in quietly afterwards
     for (const p of later) {
       this.fetchWithProgress(base + p.file, () => {}).then(b => this.addPart(loader, b)).then(() => {
@@ -666,7 +661,7 @@ export class HouseView {
 
   // The start view, walls up and roof on: the door side from its front-left corner (north-west), with the
   // patio and the gravel in front, like Mimi's screenshot (Dec 4). It opens a little further out and glides in
-  // slowly while the curtain lifts, so it feels alive (not when the phone asks for less motion).
+  // in (1.5 s) as the curtain lifts, so it feels alive (not when the phone asks for less motion).
   private homeView() {
     const c = this.controls;
     c.enableDamping = false; c.update(); c.enableDamping = true;   // drop any leftover spin / slide
@@ -681,6 +676,17 @@ export class HouseView {
     this.camera.position.copy(CENTRE).addScaledVector(v, still ? r : r * 1.14);
     c.target.copy(CENTRE);
     c.update();
+  }
+
+  /** The opening glide in, as the curtain lifts (any drag or button stops it). The app calls this once
+   *  everything after loading is done, so nothing else competes with it for frames. */
+  startIntro() {
+    if (!this.intro || this.disposed) return;
+    const t = this.controls.target;
+    // t0 -1: the clock starts on the first frame it's drawn, so a slow first frame can't make it jump ahead
+    this.flight = { t0: -1, dur: 1500, p0: this.camera.position.clone(), p1: this.intro, t0v: t.clone(), t1v: t.clone(), soft: true };
+    this.intro = null;
+    this.kick();
   }
 
   private emit() { this.onState?.({ ...this.state }); }
@@ -927,7 +933,9 @@ export class HouseView {
     this.frame = 0;
     let busy = false;
     if (this.flight) {
-      const f = this.flight, k = Math.min(1, (now - f.t0) / f.dur), e = f.soft ? (1 - Math.cos(Math.PI * k)) / 2 : ease(k);
+      const f = this.flight;
+      if (f.t0 < 0) f.t0 = now;
+      const k = Math.min(1, (now - f.t0) / f.dur), e = f.soft ? (1 - Math.cos(Math.PI * k)) / 2 : ease(k);
       if (f.orb) {
         const { s0, s1 } = f.orb;
         _sph.set(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + (s1.theta - s0.theta) * e);
@@ -963,7 +971,8 @@ export class HouseView {
     this.keepOnPatch();
     if (busy && this.lastFrame) {
       const dt = now - this.lastFrame;
-      this.slow = dt > 28 && dt < 200 ? this.slow + 1 : Math.max(0, this.slow - 1);
+      // (not during the opening glide: switching sharpness mid-glide would be the very jolt we're avoiding)
+      if (!this.flight?.soft) this.slow = dt > 28 && dt < 200 ? this.slow + 1 : Math.max(0, this.slow - 1);
       if (this.slow > 24 && this.renderer.getPixelRatio() > 1.5) {
         this.renderer.setPixelRatio(1.5); this.resize(); this.slow = 0;
       }
