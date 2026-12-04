@@ -657,10 +657,11 @@ export class HouseView {
     this.controls.touches.ONE = mv ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
   }
 
+  // the start view: the front of the house straight on, the door side (Mimi, Dec 4), walls up and roof on
   private homeView() {
     const c = this.controls;
     c.enableDamping = false; c.update(); c.enableDamping = true;   // drop any leftover spin / slide
-    const az = THREE.MathUtils.degToRad(-135), el = THREE.MathUtils.degToRad(30);
+    const az = THREE.MathUtils.degToRad(90), el = THREE.MathUtils.degToRad(30);   // from the north (-z): the door side
     // far enough that the whole house fits the width, also on a tall phone screen (a phone gets less margin
     // round it, so the house isn't small under the big tree: review, Dec 4)
     const half = this.camera.aspect < 0.8 ? 8.6 : 12.5;
