@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { HouseView, LEVELS, SUNS, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
 import { SPOTS, type SpotDef } from './data/spots';
 import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
-import { confidentSpot, rankSpots, sameName, searchItems, searchSpots, splitAdd, takeCategory, thingName } from './data/parse';
+import { confidentSpot, findItems, rankSpots, sameName, searchSpots, splitAdd, takeCategory, thingName } from './data/parse';
 import Lab from './Lab';
 import { Pie, type PieItem } from './Pie';
 
@@ -25,6 +25,9 @@ const wide = () => window.innerWidth >= 820;
 // how much of the screen the find card covers, so a found spot lands where you can still see it
 // (and the title + search bar along the top: on a phone they take the top ~110 px)
 const cardInsets = () => (wide() ? { right: 412, bottom: 0, top: 60 } : { right: 0, bottom: Math.min(window.innerHeight * 0.5, 440), top: 112 });
+// would the card, or the search bar at the top, hide this point on screen?
+const hiddenAt = (p: { x: number; y: number } | undefined, ins: { right: number; bottom: number; top: number }) =>
+  !!p && (p.y < ins.top || (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom));
 
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -199,7 +202,7 @@ export default function App() {
     if (id) setQuery('');
     // only move the view when the card would cover what you tapped
     const p = id ? v.screenSpots().get(id) : undefined, ins = cardInsets();
-    const covered = !!p && (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom);
+    const covered = hiddenAt(p, ins);
     v.insets = ins;
     v.focusSpot(id, covered);
   };
@@ -231,22 +234,28 @@ export default function App() {
   const sureExact = !!sure && ranked[0].score >= 0.99;   // or only after a typo ("wardobe"): then it asks "did you mean"
   // you already have one with that name: the line moves it instead of adding a second one (unless you say so)
   const twin = adding && twinOk !== query ? items.find(i => sameName(i.name, adding.item)) ?? null : null;
-  const alike = adding && !twin && sure ? searchItems(adding.item, items).filter(i => i.spotId !== sure.id).slice(0, 1) : [];
-  const putHere = (sid: string) => { if (!adding) return; if (twin) moveHere(twin, sid); else add(adding.item, sid, tagged.category); };
+  const like = adding && !twin && sure ? findItems(adding.item, items) : null;
+  const alike = like && !like.partly ? like.found.filter(i => i.spotId !== sure!.id).slice(0, 1) : [];
+  const putHere = (sid: string) => {
+    if (!adding) return;
+    if (!twin) { add(adding.item, sid, tagged.category); return; }
+    moveHere(twin, sid);
+    if (tagged.category && tagged.category !== twin.category) safely(store.edit(twin.id, { category: tagged.category }));
+  };
   const isAdd = !!adding;
   // things whose spot is gone (a pin deleted on the other phone while something moved into it)
   const lost = useMemo(() => (ready ? items.filter(i => !spotOf.has(i.spotId)) : []), [ready, items, spotOf]);
   const openThing = (id: string) => { inputRef.current?.blur(); setSearching(false); setPie({ kind: 'thing', id, x: window.innerWidth / 2, y: window.innerHeight / 2 }); };
-  const { foundItems, foundSpots, hits } = useMemo(() => {
-    const fi = !isAdd && query.trim() ? searchItems(query, items) : [];
+  const { foundItems, partly, foundSpots, hits } = useMemo(() => {
+    const { found: fi, partly } = !isAdd && query.trim() ? findItems(query, items) : { found: [], partly: false };
     const fs = !isAdd && query.trim() ? searchSpots(query, spots) : [];
     // the spots a search points at light up; the rest fade while you type
-    return { foundItems: fi, foundSpots: fs, hits: new Set([...fi.map(i => i.spotId), ...fs.map(s => s.id)]) };
+    return { foundItems: fi, partly, foundSpots: fs, hits: new Set([...fi.map(i => i.spotId), ...fs.map(s => s.id)]) };
   }, [isAdd, query, items, spots]);
 
   const onEnter = () => {
     if (adding && sure) putHere(sure.id);
-    else if (!adding && foundItems[0]) go(foundItems[0].spotId, foundItems[0].id);
+    else if (!adding && foundItems[0] && !partly) go(foundItems[0].spotId, foundItems[0].id);
     else if (!adding && foundSpots[0]) go(foundSpots[0].id);
   };
 
@@ -337,7 +346,7 @@ export default function App() {
     const v = viewRef.current;
     if (!v || !placedAt) return;
     const p = v.screenSpots().get(NEW_PIN), ins = cardInsets();
-    const covered = !!p && (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom);
+    const covered = hiddenAt(p, ins);
     if (covered) { v.insets = ins; v.focusSpot(NEW_PIN, true); }
   }, [placedAt]);
 
@@ -584,6 +593,18 @@ export default function App() {
                 );
               })() : (
                 <>
+                  {(!foundItems.length || partly) && !foundSpots.length && (() => {
+                    const name = capital(thingName(query));
+                    return (
+                      <>
+                        <p className="hint">Nothing called “{name}” yet.</p>
+                        <button className="row" onClick={() => { setQuery(name + ' → '); inputRef.current?.focus(); }}>
+                          <span>Add “{name}”</span><small>Then pick where it goes</small>
+                        </button>
+                        {partly && <p className="hint">Partly matching:</p>}
+                      </>
+                    );
+                  })()}
                   {foundItems.map(it => {
                     const s = spotOf.get(it.spotId);
                     return (
@@ -598,17 +619,6 @@ export default function App() {
                       <span>{s.label}</span><small>{place(s.room, where(s.id))}, {count(items, s.id)}</small>
                     </button>
                   ))}
-                  {!foundItems.length && !foundSpots.length && (() => {
-                    const name = capital(thingName(query));
-                    return (
-                      <>
-                        <p className="hint">Nothing called “{name}” yet.</p>
-                        <button className="row" onClick={() => { setQuery(name + ' → '); inputRef.current?.focus(); }}>
-                          <span>Add “{name}”</span><small>Then pick where it goes</small>
-                        </button>
-                      </>
-                    );
-                  })()}
                 </>
               )}
             </div>

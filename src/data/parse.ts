@@ -11,9 +11,11 @@ const STOP = new Set(['the', 'my', 'a', 'an', 'our', 'of', 'to', 'on', 'in', 'at
 // (as words() gives them back: "upstairs" comes out as "upstair")
 const FLOOR_WORDS: Record<string, Level> = { upstair: 1, up: 1, downstair: 0, ground: 0, down: 0, attic: 2, loft: 2 };
 
-// one word, one form: "boots" = "boot", "batteries" = "battery", "glasses" = "glass" (plain rules, no dictionary)
+// one word, one form: "boots" = "boot", "batteries" = "battery", "glasses" = "glass" (plain rules, no dictionary).
+// "cookie" and "cookies" both come out as "cooky": odd to look at, but they match.
 const stem = (w: string) =>
   w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) + 'y'
+    : w.length > 4 && w.endsWith('ie') ? w.slice(0, -2) + 'y'
     : w.length > 4 && /(ss|x|z|ch|sh)es$/.test(w) ? w.slice(0, -2)
       : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') ? w.slice(0, -1)
         : w;
@@ -105,16 +107,18 @@ export function confidentSpot(ranked: { spot: SpotDef; score: number }[]) {
 }
 
 // a thing matches on its name or its category ("clothes" finds everything filed under Clothes).
-// Best first: every word found, typos count a bit less. Nothing has every word? Then the ones with most of them.
-export function searchItems(query: string, items: Item[]) {
+// Best first: every word found, typos count a bit less. Nothing has every word? Then the ones with at least half
+// of them, marked `partly` ("winter coat" shows Winter boots, but still offers to add a winter coat).
+export function findItems(query: string, items: Item[]): { found: Item[]; partly: boolean } {
   const q = words(query);
-  if (!q.length) return [];
+  if (!q.length) return { found: [], partly: false };
   const scored = items.map(it => ({ it, score: matchScore(q, words(it.name + ' ' + (it.category ?? ''))) }));
   const all = scored.filter(r => r.score >= 0.79 && q.every(w => wordScore(w, words(r.it.name + ' ' + (r.it.category ?? ''))) > 0));
   const exact = all.filter(r => r.score >= 0.99);   // spelled right: the typo guesses aren't needed
   const pick = exact.length ? exact : all.length ? all : q.length > 1 ? scored.filter(r => r.score >= 0.5) : [];
-  return pick.sort((a, b) => b.score - a.score).map(r => r.it);
+  return { found: pick.sort((a, b) => b.score - a.score).map(r => r.it), partly: !all.length && pick.length > 0 };
 }
+export const searchItems = (query: string, items: Item[]) => findItems(query, items).found;
 
 export function searchSpots(query: string, spots: SpotDef[]) {
   const q = words(query);

@@ -13,23 +13,27 @@ const fit = (items: PieItem[]): PieItem[] => (items.length <= MAX ? items : [...
 const clamp = (v: number, lo: number, hi: number) => (lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
 
 export function Pie(p: { x: number; y: number; title: string; items: PieItem[]; hub: ReactNode; onClose: () => void }) {
-  // Where you are in the menu, as the labels you picked. The steps are rebuilt from the latest items on every
-  // render, so a menu that stays open while the other phone changes things never acts on old information.
-  const [path, setPath] = useState<string[]>([]);
+  // Where you are in the menu, as the choices you picked (name and place in the ring). The steps are rebuilt from
+  // the latest items on every render, so a menu that stays open while the other phone changes things never acts
+  // on old information.
+  const [path, setPath] = useState<{ label: string; i: number }[]>([]);
   const box = useRef<HTMLDivElement>(null);
   const stack: Step[] = [{ title: p.title, items: p.items }];
-  for (const label of path) {
-    const next = fit(stack[stack.length - 1].items).find(it => it.label === label && it.sub);
+  for (const { label, i } of path) {
+    const here = fit(stack[stack.length - 1].items);
+    const same = (it?: PieItem) => !!it && it.label === label && !!it.sub;
+    const next = same(here[i]) ? here[i] : here.find(same);   // same place first, so two with one name stay apart
     if (!next) break;   // that branch is gone now: stay one step up
     stack.push({ title: label, items: next.sub! });
   }
   const depth = stack.length - 1;
+  useEffect(() => { if (path.length > depth) setPath(path.slice(0, depth)); });   // forget a branch that went away
   const step = stack[depth];
   const list = fit(step.items);
 
   const back = () => (depth > 0 ? setPath(path.slice(0, depth - 1)) : p.onClose());
   const pick = (it: PieItem) => {
-    if (it.sub) setPath([...path.slice(0, depth), it.label]);
+    if (it.sub) setPath([...path.slice(0, depth), { label: it.label, i: list.indexOf(it) }]);
     else { p.onClose(); it.run?.(); }
   };
   // keyboard: the first choice gets focus, arrows go round, Esc goes back
