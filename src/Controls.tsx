@@ -144,6 +144,7 @@ export const FLOOR_KEYS: FloorKey[] = ['ground', 'up', 'attic'];
 const FLOOR_WORD: Record<FloorKey, string> = { attic: 'Attic', up: 'Upstairs', ground: 'Ground floor', garden: 'Garden' };
 const things = (n: number) => (n === 1 ? '1 thing' : `${n} things`);
 
+const CHUNKY = <svg viewBox="0 0 32 16" aria-hidden="true"><path d="M5 12.5 16 4l11 8.5" /></svg>;   // the down one is this, flipped
 export function LittleHouse({ level, counts, onLevel }: { level: Level; counts: Record<FloorKey, number>; onLevel: (l: Level) => void }) {
   const sel = FLOOR_KEYS[level];
   const start = useRef<number | null>(null);
@@ -159,12 +160,15 @@ export function LittleHouse({ level, counts, onLevel }: { level: Level; counts: 
   };
   const onUp = () => { start.current = null; };
   const tap = (l: Level) => { if (swiped.current) { swiped.current = false; return; } go(l); };
+  const step = (d: number) => { if (swiped.current) { swiped.current = false; return; } go(level + d); };
   const on = (k: FloorKey) => (k === sel ? ' on' : '');
   // windows on a storey: light panes, white when it's the one you're on
   const wins = (y: number, xs: number[]) => xs.map(x => <rect key={x} className="win" x={x - 3} y={y} width="6" height="8" rx="1" />);
   return (
     <div className="lhouse glass" data-f={sel} role="group" aria-label={`Floors, on the ${FLOOR_WORD[sel].toLowerCase()}`} title="Floors (Page Up / Page Down)"
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+      {/* a chunky arrow over the roof and one under the grass (Mimi's drawing, Dec 4) */}
+      <button className="lh-arrow up" disabled={level === 2} aria-label="Up a floor" title="Up a floor (Page Up)" onClick={() => step(1)}>{CHUNKY}</button>
       <div className="lh-pic">
         <svg viewBox="-1 7 82 73" aria-hidden="true">
           <g className={`st attic${on('attic')}`}><polygon points="6,29 74,29 60,10 20,10" /><rect className="win" x="36" y="16" width="8" height="8" rx="1.5" /></g>
@@ -179,6 +183,7 @@ export function LittleHouse({ level, counts, onLevel }: { level: Level; counts: 
           <b className="n">{counts.ground}</b><b className="n g">{counts.garden}</b>
         </button>
       </div>
+      <button className="lh-arrow down" disabled={level === 0} aria-label="Down a floor" title="Down a floor (Page Down)" onClick={() => step(-1)}>{CHUNKY}</button>
       <span className="cap" aria-hidden="true">{LEVELS[level]}</span>
       <span className="sr" aria-live="polite">{LEVELS[level]}</span>
     </div>

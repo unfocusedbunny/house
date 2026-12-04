@@ -175,8 +175,15 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 .sun small { min-width: 3.6em; text-align: right; font: 500 13px var(--ui); color: var(--l2); font-variant-numeric: tabular-nums; }
 
 /* ---------- bottom left: the little house (tap a storey, or swipe it) ---------- */
-.lhouse { --k: 1.15; position: absolute; z-index: 3; left: calc(16px + var(--sl)); bottom: calc(16px + var(--sb)); border-radius: 22px; padding: 10px 12px 6px 10px;
-  display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.lhouse { --k: 1.15; position: absolute; z-index: 3; left: calc(16px + var(--sl)); bottom: calc(16px + var(--sb)); border-radius: 22px; padding: 4px 12px 6px 10px;
+  display: flex; flex-direction: column; align-items: center; gap: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* the arrows sit over the house itself (the counts column on its right is left out), full width, so they're easy to hit */
+.lh-arrow { align-self: flex-start; width: calc(82px * var(--k)); height: 32px; border: 0; padding: 0; border-radius: 12px; background: none; color: var(--ico); display: grid; place-items: center; }
+.lh-arrow svg { width: 34px; height: 17px; fill: none; stroke: currentColor; stroke-width: 4.2; stroke-linecap: round; stroke-linejoin: round; }
+.lh-arrow.down svg { transform: scaleY(-1); }
+.lh-arrow:hover:not(:disabled) { background: rgba(118, 118, 128, .1); }
+.lh-arrow:active:not(:disabled) { background: rgba(118, 118, 128, .18); }
+.lh-arrow:disabled { color: rgba(60, 60, 67, .18); }
 .lh-pic { position: relative; width: calc(82px * var(--k) + 22px); height: calc(73px * var(--k)); }
 .lh-pic svg { position: absolute; left: 0; top: 0; width: calc(82px * var(--k)); height: calc(73px * var(--k)); overflow: visible; pointer-events: none; }
 .lh-pic .st > :first-child { fill: #fff; stroke: var(--ico); stroke-width: 1.8; stroke-linejoin: round; transition: fill .2s; }
@@ -190,11 +197,11 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 /* each storey is a button the full width of the house and its count; the ground one takes in the garden strip */
 .lh-pic .z { position: absolute; left: -10px; right: -12px; border: 0; background: none; padding: 0; border-radius: 10px; }
 .lh-pic .z:hover { background: rgba(118, 118, 128, .1); }
-.lh-pic .z.attic { top: -10px; height: calc(20px * var(--k) + 10px); }
+.lh-pic .z.attic { top: 0; height: calc(20px * var(--k)); }
 .lh-pic .z.up { top: calc(20px * var(--k)); height: calc(26px * var(--k)); }
-.lh-pic .z.ground { top: calc(46px * var(--k)); height: calc(27px * var(--k) + 6px); }
+.lh-pic .z.ground { top: calc(46px * var(--k)); height: calc(27px * var(--k)); }
 .lh-pic .n { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font: 600 13px/1 var(--ui); font-variant-numeric: tabular-nums; }
-.lh-pic .z.attic .n { top: calc(10px + 12.5px * var(--k)); color: var(--attic-t); }
+.lh-pic .z.attic .n { top: calc(12.5px * var(--k)); color: var(--attic-t); }
 .lh-pic .z.up .n { top: calc(13px * var(--k)); color: var(--up-t); }
 .lh-pic .z.ground .n { top: calc(7px * var(--k)); color: var(--ground-t); }
 .lh-pic .z.ground .n.g { top: calc(21.5px * var(--k)); color: var(--garden-t); }
@@ -405,7 +412,8 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
   .walls-one { display: grid !important; }
   .vmore { left: auto; right: calc(12px + var(--sr)); margin: 0; bottom: calc(78px + var(--sb)); width: min(340px, calc(100% - 24px - var(--sl) - var(--sr)));
     max-height: calc(100% - var(--st) - var(--sb) - 150px); overflow: auto; transform-origin: bottom right; }
-  .lhouse { --k: 1; left: calc(12px + var(--sl)); bottom: calc(12px + var(--sb)); padding: 9px 10px 8px 9px; border-radius: 20px; }
+  .lhouse { --k: 1; left: calc(12px + var(--sl)); bottom: calc(12px + var(--sb)); padding: 3px 10px 3px 9px; border-radius: 20px; }
+  .lh-arrow { height: 40px; }
   .lhouse .cap { display: none; }
   /* a card open: the little house steps aside (too small to tap beside the card; the card's title, in its floor's
      colour, says the floor) */
@@ -427,6 +435,8 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 }
 @media (max-height: 520px) and (min-width: 820px) { .vmore { max-height: calc(100% - 100px); overflow: auto; } }
 /* ---------- very narrow phones ---------- */
+/* 820 to 879 px wide and tall enough (an iPad upright): the bar in the middle would touch the little house, so it sits just above the bar */
+@media (min-width: 820px) and (max-width: 879px) and (min-height: 521px) { .lhouse { bottom: calc(76px + var(--sb)); } }
 @media (max-width: 359px) {
   .findbar .round, .vbar .b { width: 40px; height: 40px; }
   .findbar { gap: 6px; }
