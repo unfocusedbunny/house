@@ -8,6 +8,21 @@
    LAYOUT house fills the screen; title bar top-left, wheel bottom-left, signature bottom-right.
    Find my stuff: search bar top-right (under the title on a phone), dots on the storage spots, the spot's card on the
    right on a laptop and from the bottom on a phone. */
+/* FONTS our own copies (Google Fonts, SIL Open Font License), so nothing waits on another server.
+   Nunito: one file covers 600-800. Fraunces: titles only, cut down to plain letters. Playwrite: only the credit line,
+   cut down to its own letters (change the credit wording? get a new cut with those letters, or they fall back). */
+@font-face { font-family: 'Nunito'; font-style: normal; font-weight: 600 800; font-display: swap;
+  src: url(/fonts/nunito-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Nunito'; font-style: normal; font-weight: 600 800; font-display: swap;
+  src: url(/fonts/nunito-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Fraunces'; font-style: normal; font-weight: 650; font-display: swap;
+  src: url(/fonts/fraunces-title.woff2) format('woff2');
+  unicode-range: U+20-21, U+26-29, U+2c-3a, U+3f, U+41-5a, U+61-7a, U+2019; }
+@font-face { font-family: 'Playwrite DE LA'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url(/fonts/playwrite-credit.woff2) format('woff2');
+  unicode-range: U+20, U+43, U+4d, U+61-62, U+64-65, U+68-69, U+6c-6d, U+74-75, U+77, U+79; }
 :root {
   color-scheme: light;
   --ink: #2e2622; --paper: #ffffff; --ochre: #d8a03a; --roof: #a9533e; --hedge: #4c7738; --sky: #c9d3dc;

@@ -27,7 +27,7 @@ export function Pie(p: { x: number; y: number; title: string; items: PieItem[]; 
     stack.push({ title: label, items: next.sub! });
   }
   const depth = stack.length - 1;
-  useEffect(() => { if (path.length > depth) setPath(path.slice(0, depth)); });   // forget a branch that went away
+  useEffect(() => { if (path.length > depth) setPath(path.slice(0, depth)); }, [path, depth]);   // forget a branch that went away
   const step = stack[depth];
   const list = fit(step.items);
 

@@ -277,6 +277,16 @@ export class ScreenLines {
     if (this.rt.samples !== n) { this.rt.samples = n; this.rt.dispose(); }   // rebuilt on the next frame
   }
 
+  /** Builds the scene's shaders the way render() will use them: drawn into this picture, not straight to the
+   *  screen (three makes those a little differently, so warming up without it builds the wrong ones). */
+  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    const was = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.rt);
+    const done = renderer.compileAsync(scene, camera);   // the shader choices are made right here, before it returns
+    renderer.setRenderTarget(was);
+    return done;
+  }
+
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     const u = this.mat.uniforms;
     u.projInv.value.copy(camera.projectionMatrixInverse);
