@@ -888,7 +888,7 @@ export default function App() {
 
       {pie && (pieSpot || pieThing) && (
         <Pie
-          key={`${pie.kind}:${pie.id}:${pie.x}:${pie.y}`} x={pie.x} y={pie.y} hub={<Sun size={30} />}
+          key={`${pie.kind}:${pie.id}:${pie.x}:${pie.y}`} x={pie.x} y={pie.y} hub={<Sun size={42} bare />}
           title={pieSpot ? pieSpot.label : pieThing!.name}
           items={pieSpot ? spotMenu(pieSpot) : thingMenu(pieThing!)}
           onClose={() => setPie(null)}

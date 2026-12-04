@@ -49,12 +49,14 @@ function sunPath(rays: number, swirl = .32, hub = .24, R = 39) {
   return { d, r0 };
 }
 const SUN_FACE = sunPath(14), SUN_KNOB = sunPath(10, .2, .3);   // seven swirls, like the icon; fewer on the little knob
-const sunSvg = (size: number, { d, r0 } = SUN_FACE) => {
+const sunSvg = (size: number, { d, r0 } = SUN_FACE, bare = false) => {
   const w = Math.max(1.6, 120 / size);   // the hub's outline: about a pixel and a bit at any size
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="${SUN.edge}"/><circle cx="50" cy="50" r="${50 - Math.max(2.5, 90 / size)}" fill="${SUN.ring}"/><circle cx="50" cy="50" r="39" fill="${SUN.disc}"/><path d="${d}" fill="${SUN.rays}"/><circle cx="50" cy="50" r="${r0}" fill="${SUN.disc}" stroke="${SUN.rays}" stroke-width="${w}"/></svg>`;
+  const frame = bare ? '' : `<circle cx="50" cy="50" r="50" fill="${SUN.edge}"/><circle cx="50" cy="50" r="${50 - Math.max(2.5, 90 / size)}" fill="${SUN.ring}"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bare ? '11 11 78 78' : '0 0 100 100'}">${frame}<circle cx="50" cy="50" r="39" fill="${SUN.disc}"/><path d="${d}" fill="${SUN.rays}"/><circle cx="50" cy="50" r="${r0}" fill="${SUN.disc}" stroke="${SUN.rays}" stroke-width="${w}"/></svg>`;
 };
-export function Sun({ size, className = '' }: { size: number; className?: string }) {
-  const html = useMemo(() => sunSvg(size), [size]);
+// bare: just the yellow disc and swirls, no white ring or ink edge (the round menu's middle, whose white button is the ring; Mimi, Dec 4)
+export function Sun({ size, className = '', bare = false }: { size: number; className?: string; bare?: boolean }) {
+  const html = useMemo(() => sunSvg(size, SUN_FACE, bare), [size, bare]);
   return <span className={`sun-mark ${className}`} style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 const SUN_KNOB_URL = `url("data:image/svg+xml,${encodeURIComponent(sunSvg(26, SUN_KNOB))}")`;
