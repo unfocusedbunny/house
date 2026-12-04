@@ -869,32 +869,37 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
 
 // ---------- find my stuff ----------
 // The castle estate round the house (Mimi, Dec 4): loads the first time you tap it, then glides up and out over
-// the whole walled lot. "Back home" glides back to the start view.
+// the whole walled lot. "Back home" glides back to the start view. No pill (Mimi): a castle sticker with its name
+// under it; the castle fills ochre from the ground up while it loads.
+const CASTLE = 'M6 42V22h4v-5h4v-5h4V7h12v5h4v5h4v5h4v20Z';
+const HOME = 'M7 42V23L24 9l17 14v19Z';
 function EstateButton({ view, v, onError }: { view: ViewState; v: HouseView | null; onError: () => void }) {
   const [pct, setPct] = useState(0);
-  const st = view.estate;
+  const st = view.estate, loading = st === 'loading', on = st === 'on';
   const go = () => {
-    if (!v || st === 'loading') return;
-    if (st === 'on') { v.setEstate(false); return; }
+    if (!v || loading) return;
+    if (on) { v.setEstate(false); return; }
     setPct(0);
     v.setEstate(true, f => setPct(f)).catch(() => onError());
   };
+  const shape = on ? HOME : CASTLE;
   return (
-    <button className="pill estate-btn" onClick={go} aria-disabled={st === 'loading'} aria-busy={st === 'loading'}
-      style={{ '--p': st === 'loading' ? pct : 0 } as CSSProperties}
-      title={st === 'on' ? 'Back to our house' : 'See the castle estate round the house'}>
-      {st === 'on' ? <HomeIcon /> : <CastleIcon />}
-      {st === 'on' ? 'Back home' : st === 'loading' ? `Loading… ${Math.round(pct * 100)}%` : 'See the estate'}
+    <button className="estate-btn" onClick={go} aria-disabled={loading} aria-busy={loading}
+      title={on ? 'Back to our house' : 'See the castle estate round the house'}>
+      <svg viewBox="0 0 48 44" aria-hidden="true">
+        <clipPath id="estate-fill"><rect x="0" y={44 - 44 * pct} width="48" height={44 * pct} /></clipPath>
+        <path className="body" d={shape} />
+        {loading && <path className="load" d={shape} clipPath="url(#estate-fill)" />}
+        {on ? (
+          <path className="line" d="M20.5 42v-8h7v8M30 26h5v5h-5z" />
+        ) : (
+          <path className="line" d="M20.5 42v-6a3.5 3.5 0 0 1 7 0v6M12 25h4v5h-4zM32 25h4v5h-4zM22 13h4v5h-4z" />
+        )}
+      </svg>
+      <span className="lbl">{on ? 'Back home' : loading ? `Loading… ${Math.round(pct * 100)}%` : 'See the estate'}</span>
     </button>
   );
 }
-// a stepped gable, like the Schloss's
-const CastleIcon = () => (
-  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5V12h2V9.5h2.2V7h2.1V4.5h4.4V7h2.1v2.5h2.2V12h2v8.5Z" /><path d="M10.2 20.5v-4.2a1.8 1.8 0 0 1 3.6 0v4.2" /></svg>
-);
-const HomeIcon = () => (
-  <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 9.5v11h13v-11" /><path d="M10 20.5v-5h4v5" /></svg>
-);
 
 const PinIcon = () => (
   <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" opacity=".35" /><circle cx="12" cy="12" r="3.6" /></svg>
