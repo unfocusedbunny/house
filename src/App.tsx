@@ -809,6 +809,10 @@ function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse
   );
 }
 
+// Login emails can carry a code to type in as well (see supabase/README.md). Off until the email template has the
+// code in it: Supabase only lets you change the template with your own email sender (Mimi, Dec 4).
+const CODE_IN_EMAIL = false;
+
 function Login(p: { onClose: () => void; onSent: () => void }) {
   const [mail, setMail] = useState('');
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'checking'>('idle');
@@ -832,10 +836,12 @@ function Login(p: { onClose: () => void; onSent: () => void }) {
         {state === 'sent' || state === 'checking' ? (
           <form onSubmit={e => { e.preventDefault(); if (code.replace(/\D/g, '').length >= 6) check(); }}>
             <p>If <b>{mail}</b> is invited, a login link is on its way. Open it on this device; this page logs in by itself. (Asked a few times? A new one can take a minute.)</p>
-            <p className="hint">Or type the code from the email:</p>
-            <input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" aria-label="Code from the email" maxLength={12} />
-            {err && <p className="err" role="alert">{err}</p>}
-            <button className="pill" disabled={state === 'checking' || code.replace(/\D/g, '').length < 6}>{state === 'checking' ? 'Checking…' : 'Log in'}</button>
+            {CODE_IN_EMAIL && <>
+              <p className="hint">Or type the code from the email:</p>
+              <input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" aria-label="Code from the email" maxLength={12} />
+              {err && <p className="err" role="alert">{err}</p>}
+              <button className="pill" disabled={state === 'checking' || code.replace(/\D/g, '').length < 6}>{state === 'checking' ? 'Checking…' : 'Log in'}</button>
+            </>}
           </form>
         ) : (
           <form onSubmit={e => { e.preventDefault(); if (mail.includes('@')) send(); }}>

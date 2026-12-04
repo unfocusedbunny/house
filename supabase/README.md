@@ -10,10 +10,13 @@ Run the files in order in Supabase → SQL Editor (paste, Run). Each one is safe
 
 ## Login emails with a code
 
-The login box also takes the code from the email, for when an email app has already opened (and used up) the
-link, or the link opens in another browser. For the code to be in the email:
+The login box can also take a code from the email, for when an email app has already opened (and used up) the
+link, or the link opens in another browser. It's switched off for now (`CODE_IN_EMAIL` in `src/App.tsx`):
+Supabase only lets you change its email templates once you send through your own email service (custom SMTP).
+Once that's set up:
 
-Supabase → Authentication → Emails → **Magic Link** template → add this line, then Save:
+Supabase → Authentication → Emails → **Magic Link** template → add this line, then Save, and set
+`CODE_IN_EMAIL = true`:
 
 ```html
 <p>Or type this code in the app: <b>{{ .Token }}</b></p>
