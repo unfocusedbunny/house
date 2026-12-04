@@ -9,8 +9,9 @@ function preloadModel(): Plugin {
   return {
     name: 'preload-model',
     transformIndexHtml() {
-      const m = JSON.parse(fs.readFileSync('public/model/manifest.json', 'utf8')) as { parts: { file: string; wait?: boolean }[] };
-      return m.parts.filter(p => p.wait !== false).map(p => ({
+      const m = JSON.parse(fs.readFileSync('public/model/manifest.json', 'utf8')) as { parts: { file: string; wait?: boolean; lazy?: boolean }[] };
+      // (not the parts that only load when asked for, like the estate: that waits for a tap on the castle)
+      return m.parts.filter(p => p.wait !== false && !p.lazy).map(p => ({
         tag: 'link', injectTo: 'head' as const,
         attrs: { rel: 'preload', href: `/model/${p.file}`, as: 'fetch', crossorigin: '' },
       }));
