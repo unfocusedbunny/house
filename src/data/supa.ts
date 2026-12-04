@@ -13,16 +13,17 @@ export const supa = () => (client ??= createClient(URL, KEY, { auth: { persistSe
 
 type Row = {
   id: string; name: string; spot_id: string; category?: string | null; updated_at: string;
-  moved_at?: string | null; moved_by?: string | null; moved_from?: string | null;
+  moved_at?: string | null; moved_by?: string | null; moved_from?: string | null; lent_to?: string | null; lent_at?: string | null;
 };
 const time = (t: string | null | undefined) => (t ? Date.parse(t) : null);
 const toItem = (r: Row): Item => ({
   id: r.id, name: r.name, spotId: r.spot_id, category: r.category ?? null, updatedAt: Date.parse(r.updated_at),
   movedAt: time(r.moved_at), movedBy: r.moved_by ?? null, movedFrom: r.moved_from ?? null,
+  lentTo: r.lent_to ?? null, lentAt: time(r.lent_at),
 });
 // what each version of the database has (newest first): the app works with any of them while a setup step is still to run
 const COLS = [
-  'id,name,spot_id,category,updated_at,moved_at,moved_by,moved_from',   // 05_moved_and_lent.sql
+  'id,name,spot_id,category,updated_at,moved_at,moved_by,moved_from,lent_to,lent_at',   // 05_moved_and_lent.sql
   'id,name,spot_id,category,updated_at',   // 03_spots.sql
   'id,name,spot_id,updated_at',
 ];
@@ -68,6 +69,7 @@ const toSpot = (r: SpotRow): CustomSpot => ({
   level: r.level === null ? null : (Math.max(0, Math.min(2, r.level)) as Level),
   hidden: !!r.hidden,
 });
+const SETUP_05 = 'Lending needs a one-time setup in Supabase first (05_moved_and_lent.sql).';
 const SETUP_HIDE = 'Hiding dots needs a one-time setup in Supabase first (04_hidden_dots.sql).';
 
 export class SupaStore implements Store {
@@ -82,6 +84,7 @@ export class SupaStore implements Store {
   private spotChannel: RealtimeChannel | null = null;
   private pending = new Map<string, Item>();   // added here, not saved yet
   private hideCol = false;   // the "hidden" column exists (04_hidden_dots.sql was run)
+  private cols = 0;   // which COLS the database has (0: all of them)
   private stopped = false;
   private sb = supa();
   constructor(userId: string) { this.userId = userId; }
@@ -126,9 +129,10 @@ export class SupaStore implements Store {
 
   private async refresh() {
     const get = (cols: string) => this.sb.from('items').select(cols).order('updated_at', { ascending: false });
-    let res = await get(COLS[0]);
-    for (const cols of COLS.slice(1)) if (missing(res.error)) res = await get(cols);   // a setup step not run yet
+    let n = 0, res = await get(COLS[0]);
+    while (missing(res.error) && n < COLS.length - 1) res = await get(COLS[++n]);   // a setup step not run yet
     if (res.error) throw new Error(res.error.message);
+    this.cols = n;
     if (this.stopped) return;
     const rows = (res.data as unknown as Row[]).map(toItem);
     const ids = new Set(rows.map(r => r.id));
@@ -180,6 +184,11 @@ export class SupaStore implements Store {
     if (patch.name !== undefined) row.name = patch.name;
     if (patch.category !== undefined) row.category = patch.category;
     await this.update(id, patch, row, 'Could not change it: ');
+  }
+  async lend(id: string, to: string | null) {
+    if (this.cols) await this.refresh().catch(() => {});   // maybe 05 was run since the app opened
+    if (this.cols) throw new Error(SETUP_05);
+    await this.update(id, { lentTo: to, lentAt: to ? Date.now() : null }, { lent_to: to }, 'Could not save it: ');
   }
   // If saving fails, only that one thing goes back, and only if nothing newer replaced it meanwhile.
   private async update(id: string, local: Partial<Item>, row: Record<string, unknown>, fail: string) {

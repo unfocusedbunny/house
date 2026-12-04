@@ -54,6 +54,7 @@ export default function App() {
   // the round menu (Sims-style) on a spot or on a thing in the card, centred where you tapped
   const [pie, setPie] = useState<null | { kind: 'spot' | 'thing'; id: string; x: number; y: number }>(null);
   const [editId, setEditId] = useState<string | null>(null);     // the thing open in the card's editor
+  const [editLend, setEditLend] = useState(false);               // ...and the editor is "Lend to…", not its name and category
   const [cardMode, setCardMode] = useState<CardMode>('list');    // the card's name field, or its add box focused
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const say = (text: string, undo?: () => void) => setToast({ text, undo });
@@ -192,12 +193,15 @@ export default function App() {
 
   // "Miguel moved it here yesterday, from Shoe rack" / "You put it here on Dec 3"
   const movedNote = (it: Item) => {
+    if (it.lentTo) return `Lent to ${it.lentTo} ${since(it.lentAt)}`;
     if (!it.movedAt) return null;
     const who = store.who(it.movedBy), t = when(it.movedAt);
     if (!it.movedFrom) return `${who ? capital(who) + ' put it here' : 'Put here'} ${t}`;
     const from = spotOf.get(it.movedFrom)?.label;
     return `${who ? capital(who) + ' moved it here' : 'Moved here'} ${t}${from ? `, from ${from}` : ''}`;
   };
+  const lentOut = useMemo(() => items.filter(i => i.lentTo).sort((a, b) => (a.lentAt ?? 0) - (b.lentAt ?? 0)), [items]);
+  const borrowers = useMemo(() => [...new Set(lentOut.map(i => i.lentTo!))], [lentOut]);
   // the last few things anyone moved this week, for the search panel
   const recent = useMemo(() => items
     .filter(i => i.movedFrom && i.movedAt && Date.now() - i.movedAt < 7 * DAY && spotOf.has(i.spotId))
@@ -442,9 +446,14 @@ export default function App() {
     }
     return floors;
   };
+  const lend = (it: Item, to: string) => safely(store.lend(it.id, to).then(() => say(`Lent “${it.name}” to ${to}`)));
+  const gotBack = (it: Item) => safely(store.lend(it.id, null).then(() => say(`“${it.name}” is back`, () => { setToast(null); lend(it, it.lentTo!); })));
   const thingMenu = (it: Item): PieItem[] => [
     { label: 'Move to', sub: [...moveTree(it.spotId, to => moveThing(it, to)), { label: 'A new pin', run: () => startPin(it.id) }] },
-    { label: 'Edit', run: () => { setCardMode('list'); setEditId(it.id); } },
+    { label: 'Edit', run: () => { setCardMode('list'); setEditLend(false); setEditId(it.id); } },
+    it.lentTo
+      ? { label: 'Got it back', hint: it.lentTo, run: () => gotBack(it) }
+      : { label: 'Lend', run: () => { setCardMode('list'); setEditLend(true); setEditId(it.id); } },
     { label: 'Throw out', sub: [
       { label: 'Bin', run: () => throwOut(it, 'Binned') },
       { label: 'Recycle', run: () => throwOut(it, 'Recycled') },
@@ -474,10 +483,12 @@ export default function App() {
   useEffect(() => { if (pie && !pieSpot && !pieThing) setPie(null); }, [pie, pieSpot, pieThing]);   // removed meanwhile (maybe on the other phone)
 
   const markers = useMemo(() => {
-    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id) }));
-    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true, hidden: false });
+    const out = new Map<string, number>();   // things lent out from each spot (a little arrow on its dot)
+    for (const i of lentOut) out.set(i.spotId, (out.get(i.spotId) ?? 0) + 1);
+    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id), out: out.get(s.id) ?? 0 }));
+    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true, hidden: false, out: 0 });
     return list;
-  }, [spots, placedAt, hiddenIds]);
+  }, [spots, placedAt, hiddenIds, lentOut]);
   const sel = placing?.at ? NEW_PIN : spotId;
   const typing = !!query.trim();
 
@@ -583,6 +594,16 @@ export default function App() {
                       })}
                     </>
                   )}
+                  {lentOut.length > 0 && (
+                    <>
+                      <p className="lead">Lent out</p>
+                      {lentOut.map(it => (
+                        <button key={it.id} className="row" onClick={() => (spotOf.has(it.spotId) ? go(it.spotId, it.id) : openThing(it.id))}>
+                          <span>{it.name}</span><small>{it.lentTo} has it, {since(it.lentAt)}</small>
+                        </button>
+                      ))}
+                    </>
+                  )}
                   {lost.length > 0 && (
                     <>
                       <p className="lead">Lost things</p>
@@ -645,8 +666,9 @@ export default function App() {
                     const s = spotOf.get(it.spotId);
                     return (
                       <button key={it.id} className="row" onClick={() => (s ? go(it.spotId, it.id) : openThing(it.id))}>
-                        <span>{it.name}{it.category && <em className="tag">{it.category}</em>}</span>
-                        <small>{s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Lost: its spot is gone. Tap to move it'}</small>
+                        <span>{it.name}{it.category && <em className="tag">{it.category}</em>}{it.lentTo && <em className="tag lent">lent out</em>}</span>
+                        <small>{it.lentTo && s ? `Lent to ${it.lentTo} ${since(it.lentAt)}, goes back in ${s.label}`
+                          : s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Lost: its spot is gone. Tap to move it'}</small>
                       </button>
                     );
                   })}
@@ -669,6 +691,7 @@ export default function App() {
           key={spot.id}
           spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories} note={movedNote}
           hidden={hiddenIds.has(spot.id)} mode={cardMode} onMode={setCardMode} editId={editId} onEditId={setEditId}
+          editLend={editLend} borrowers={borrowers} onLend={(it, to) => lend(it, to)}
           onClose={close}
           onRename={rename}
           onRemovePin={() => removePin(spot.id, null)}
@@ -937,7 +960,7 @@ const PinPlusIcon = () => (
 // Dots on the storage spots, in the style of Mimi's cell model: a white dot with an ink outline in a soft halo.
 // They follow the house every frame it's drawn; React only re-renders when the list changes.
 // The open one is ink, your own pins have a dashed halo, search matches stay strong while the rest fade.
-function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
+function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean; out: number }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const { v } = p;
   useEffect(() => {
@@ -968,9 +991,11 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
           <button
             key={m.id} data-id={m.id} data-want={want ? '1' : '0'} hidden
             className={`mk${sel ? ' sel' : ''}${hit ? ' hit' : ''}${dim ? ' dim' : ''}${m.mine ? ' mine' : ''}`}
-            aria-label={m.label} aria-haspopup="menu" onClick={e => p.onPick(m.id, e.currentTarget)}
+            aria-label={m.out ? `${m.label}, ${m.out} lent out` : m.label} aria-haspopup="menu" onClick={e => p.onPick(m.id, e.currentTarget)}
           >
-            <i /><span className="tip" aria-hidden="true">{m.label}</span>
+            <i />
+            {m.out > 0 && <b className="out" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M3 7l4-4M4 3h3v3" /></svg></b>}
+            <span className="tip" aria-hidden="true">{m.label}{m.out > 0 && <small> · {m.out} lent out</small>}</span>
           </button>
         );
       })}
@@ -982,6 +1007,7 @@ type CardMode = 'list' | 'rename' | 'add';
 function SpotCard(p: {
   spot: SpotDef; where: string; items: Item[]; hi: string | null; categories: string[]; hidden: boolean; note: (it: Item) => string | null;
   mode: CardMode; onMode: (m: CardMode) => void; editId: string | null; onEditId: (id: string | null) => void;
+  editLend: boolean; borrowers: string[]; onLend: (it: Item, to: string) => void;
   onClose: () => void; onRename: (name: string) => void; onRemovePin: () => void; onShowDot: () => void; onAdd: (name: string) => void;
   onEdit: (id: string, patch: ItemEdit) => void; onThing: (id: string, el: HTMLElement) => void;
 }) {
@@ -1018,8 +1044,10 @@ function SpotCard(p: {
       {p.items.length ? (
         <ul className="things">
           {p.items.map(it => (
-            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}`}>
-              {p.editId === it.id ? (
+            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}${it.lentTo ? ' lent' : ''}`}>
+              {p.editId === it.id && p.editLend ? (
+                <LendEditor it={it} names={p.borrowers} onDone={to => { p.onEditId(null); if (to) p.onLend(it, to); }} />
+              ) : p.editId === it.id ? (
                 <ThingEditor it={it} categories={p.categories} onDone={patch => { p.onEditId(null); if (patch) p.onEdit(it.id, patch); }} />
               ) : (
                 <button className="thing" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={`${it.name}: move, edit or throw out`}>
@@ -1076,6 +1104,23 @@ function ThingEditor(p: { it: Item; categories: string[]; onDone: (patch: ItemEd
   );
 }
 
+// "Lend" in a thing's menu: who's borrowing it (the names you've lent things to before come up as you type)
+function LendEditor(p: { it: Item; names: string[]; onDone: (to: string | null) => void }) {
+  const [to, setTo] = useState('');
+  const listId = 'lend-' + p.it.id;
+  return (
+    <form className="editor" onSubmit={e => { e.preventDefault(); p.onDone(to.trim() || null); }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); p.onDone(null); } }}>
+      <p className="hint">Lend <b>{p.it.name}</b>. It stays on this spot’s list, so you know where it goes back.</p>
+      <label><span>Lent to</span><input autoFocus value={to} onChange={e => setTo(e.target.value)} list={listId} placeholder="Anna" maxLength={60} /></label>
+      <datalist id={listId}>{p.names.map(n => <option key={n} value={n} />)}</datalist>
+      <div className="row-btns">
+        <button type="button" className="link" onClick={() => p.onDone(null)}>Cancel</button>
+        <button className="pill" disabled={!to.trim()}>Lend</button>
+      </div>
+    </form>
+  );
+}
+
 // after tapping the house in "Drop a pin": name the place, and optionally the first thing in it
 // (or, from a thing's "Move to › A new pin", the thing that's moving there)
 function NewPin(p: { where: string; carry: Item | null; onSave: (name: string, first: string) => void; onCancel: () => void }) {
@@ -1110,6 +1155,12 @@ const PenIcon = () => (
 const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];
 const place = (room: string, floor: string) => (!room ? capital(floor) : !floor || room.toLowerCase() === floor ? room : `${room}, ${floor}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// "since today", "since yesterday", "since Monday", "since Nov 28"
+const since = (t: number | null | undefined) => {
+  if (!t) return '';
+  const w = when(t);
+  return w === 'yesterday' ? 'since yesterday' : w.startsWith('on ') ? 'since ' + w.slice(3) : 'since today';
+};
 // "just now", "20 min ago", "3 h ago", "today", "yesterday", "on Monday", "on Nov 28"
 const DAY = 864e5;
 function when(t: number) {

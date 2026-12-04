@@ -6,6 +6,7 @@ export type Item = {
   id: string; name: string; spotId: string; category: string | null; updatedAt: number;
   // who put it where it is now, when, and the spot it came from (none: it was added there). Needs 05_moved_and_lent.sql.
   movedAt?: number | null; movedBy?: string | null; movedFrom?: string | null;
+  lentTo?: string | null; lentAt?: number | null;   // lent out: who has it, since when (its spot is where it goes back)
 };
 export type ItemEdit = { name?: string; category?: string | null };
 // Your own changes to the spots: a pin you dropped (has `pos`), or a new name for a built-in spot (no `pos`).
@@ -19,6 +20,7 @@ export interface Store {
   move(id: string, spotId: string): Promise<void>;
   edit(id: string, patch: ItemEdit): Promise<void>;   // rename, or change its category
   remove(id: string): Promise<void>;
+  lend(id: string, to: string | null): Promise<void>;   // null: you got it back
   subscribeSpots(cb: (spots: CustomSpot[]) => void): () => void;
   saveSpot(s: CustomSpot): Promise<void>;   // new pin, or a new name
   removeSpot(id: string): Promise<void>;
@@ -58,6 +60,11 @@ const DEMO_MOVES: Record<string, [number, string]> = {
   'Reading glasses': [26, 'tv-bench'],
   'Yoga mat': [50, 'bookcase'],
 };
+// and a couple lent out (to whom, days ago)
+const DEMO_LENT: Record<string, [string, number]> = {
+  'Picnic blanket': ['Anna', 6],
+  'Board games': ['the neighbours', 2],
+};
 const DEMO_SPOTS: CustomSpot[] = [{ id: 'pin-demo-sofa', name: 'Behind the sofa', pos: [10.15, 0.95, -1.8], level: 0 }];
 
 class Subs<T> {
@@ -73,7 +80,9 @@ export class DemoStore implements Store {
   // the sample things were put away by Mimi over the last few days; what you add or move in the demo is "you"
   private items: Item[] = DEMO.map(([name, spotId, category], i) => {
     const mv = DEMO_MOVES[name], at = Date.now() - (mv ? mv[0] : 30 + i * 7) * 3.6e6;
-    return { id: 'd' + i, name, spotId, category, updatedAt: at, movedAt: at, movedBy: 'mimi', movedFrom: mv?.[1] ?? null };
+    const lent = DEMO_LENT[name];
+    return { id: 'd' + i, name, spotId, category, updatedAt: at, movedAt: at, movedBy: 'mimi', movedFrom: mv?.[1] ?? null,
+      lentTo: lent?.[0] ?? null, lentAt: lent ? Date.now() - lent[1] * 864e5 : null };
   }).sort((a, b) => b.updatedAt - a.updatedAt);
   private spots: CustomSpot[] = [...DEMO_SPOTS];
   private itemSubs = new Subs(() => this.items);
@@ -91,6 +100,7 @@ export class DemoStore implements Store {
     if (it && it.spotId !== spotId) this.change(id, { spotId, movedAt: Date.now(), movedBy: 'you', movedFrom: it.spotId });
   }
   async edit(id: string, patch: ItemEdit) { this.change(id, patch); }
+  async lend(id: string, to: string | null) { this.change(id, { lentTo: to, lentAt: to ? Date.now() : null }); }
   private change(id: string, p: Partial<Item>) {
     this.items = this.items.map(i => (i.id === id ? { ...i, ...p, updatedAt: Date.now() } : i)).sort((a, b) => b.updatedAt - a.updatedAt);
     this.itemSubs.emit();

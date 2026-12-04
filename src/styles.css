@@ -235,6 +235,10 @@ svg { flex: none; }
 .mk.dim { opacity: .3; }
 .mk .tip { position: absolute; left: 36px; top: 50%; transform: translateY(-50%); background: var(--paper); border: 2px solid var(--ink); border-radius: 10px; padding: 5px 9px; font: 800 13px/1.1 var(--ui); white-space: nowrap; box-shadow: 0 2px 0 var(--ink); opacity: 0; pointer-events: none; transition: opacity .12s; }
 .mk:hover .tip, .mk:focus-visible .tip { opacity: 1; }
+/* something from this spot is lent out: a little ink arrow on the dot */
+.mk .out { position: absolute; left: 24px; top: 7px; width: 15px; height: 15px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px #fff; display: grid; place-items: center; pointer-events: none; }
+.mk .out svg { width: 9px; height: 9px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mk .tip small { font: inherit; color: var(--muted); }
 @media (hover: none) { .mk .tip { display: none; } }
 @keyframes halo { to { box-shadow: inset 0 0 0 2px #2e26222e, 0 0 0 12px #2e262200; } from { box-shadow: inset 0 0 0 2px #2e26222e, 0 0 0 0 #2e262238; } }
 
@@ -259,6 +263,8 @@ svg { flex: none; }
 .thing .name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .thing .tag { margin-left: 0; }
 .thing .meta { display: block; margin-top: 1px; color: var(--muted); font: 600 13px/1.3 var(--ui); }   /* who moved it, when */
+.things li.lent .meta { color: var(--ink); font-weight: 750; }   /* lent out: who has it */
+.tag.lent { border-style: dashed; }
 .thing .chev { color: var(--muted); font-size: 24px; line-height: 1; margin-left: 2px; }
 .things li.hi .thing { background: var(--paper-2); box-shadow: inset 4px 0 0 var(--ink); }
 .found { font: 800 11.5px/1 var(--ui); background: var(--ink); color: #fff; border-radius: 8px; padding: 4px 7px; }

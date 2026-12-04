@@ -106,14 +106,16 @@ export function confidentSpot(ranked: { spot: SpotDef; score: number }[]) {
   return a.spot;
 }
 
+// what a thing can be found by: its name, its category, and who has it if it's lent out ("anna", "lent")
+const bagOf = (it: Item) => words(it.name + ' ' + (it.category ?? '') + (it.lentTo ? ' lent lend borrowed ' + it.lentTo : ''));
 // a thing matches on its name or its category ("clothes" finds everything filed under Clothes).
 // Best first: every word found, typos count a bit less. Nothing has every word? Then the ones with at least half
 // of them, marked `partly` ("winter coat" shows Winter boots, but still offers to add a winter coat).
 export function findItems(query: string, items: Item[]): { found: Item[]; partly: boolean } {
   const q = words(query);
   if (!q.length) return { found: [], partly: false };
-  const scored = items.map(it => ({ it, score: matchScore(q, words(it.name + ' ' + (it.category ?? ''))) }));
-  const all = scored.filter(r => r.score >= 0.79 && q.every(w => wordScore(w, words(r.it.name + ' ' + (r.it.category ?? ''))) > 0));
+  const scored = items.map(it => { const bag = bagOf(it); return { it, bag, score: matchScore(q, bag) }; });
+  const all = scored.filter(r => r.score >= 0.79 && q.every(w => wordScore(w, r.bag) > 0));
   const exact = all.filter(r => r.score >= 0.99);   // spelled right: the typo guesses aren't needed
   const pick = exact.length ? exact : all.length ? all : q.length > 1 ? scored.filter(r => r.score >= 0.5) : [];
   return { found: pick.sort((a, b) => b.score - a.score).map(r => r.it), partly: !all.length && pick.length > 0 };
