@@ -175,8 +175,15 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 .sun small { min-width: 3.6em; text-align: right; font: 500 13px var(--ui); color: var(--l2); font-variant-numeric: tabular-nums; }
 
 /* ---------- bottom left: the little house (tap a storey, or swipe it) ---------- */
-.lhouse { --k: 1.15; position: absolute; z-index: 3; left: calc(16px + var(--sl)); bottom: calc(16px + var(--sb)); border-radius: 22px; padding: 10px 12px 6px 10px;
-  display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.lhouse { --k: 1.15; position: absolute; z-index: 3; left: calc(16px + var(--sl)); bottom: calc(16px + var(--sb)); border-radius: 22px; padding: 10px 6px 6px 10px;
+  display: flex; align-items: center; gap: 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.lh-main { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.lh-arrows { display: flex; flex-direction: column; gap: 4px; align-self: stretch; justify-content: center; padding-left: 6px; border-left: 1px solid var(--sep); }
+.lh-arrow { width: 36px; height: 44px; border: 0; padding: 0; border-radius: 12px; background: none; color: var(--ico); display: grid; place-items: center; }
+.lh-arrow .ico { width: 22px; height: 22px; stroke-width: 2.2; }
+.lh-arrow:hover:not(:disabled) { background: rgba(118, 118, 128, .1); }
+.lh-arrow:active:not(:disabled) { background: rgba(118, 118, 128, .18); }
+.lh-arrow:disabled { opacity: .25; }
 .lh-pic { position: relative; width: calc(82px * var(--k) + 22px); height: calc(73px * var(--k)); }
 .lh-pic svg { position: absolute; left: 0; top: 0; width: calc(82px * var(--k)); height: calc(73px * var(--k)); overflow: visible; pointer-events: none; }
 .lh-pic .st > :first-child { fill: #fff; stroke: var(--ico); stroke-width: 1.8; stroke-linejoin: round; transition: fill .2s; }
@@ -405,7 +412,7 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
   .walls-one { display: grid !important; }
   .vmore { left: auto; right: calc(12px + var(--sr)); margin: 0; bottom: calc(78px + var(--sb)); width: min(340px, calc(100% - 24px - var(--sl) - var(--sr)));
     max-height: calc(100% - var(--st) - var(--sb) - 150px); overflow: auto; transform-origin: bottom right; }
-  .lhouse { --k: 1; left: calc(12px + var(--sl)); bottom: calc(12px + var(--sb)); padding: 9px 10px 8px 9px; border-radius: 20px; }
+  .lhouse { --k: .92; left: calc(12px + var(--sl)); bottom: calc(12px + var(--sb)); padding: 9px 5px 8px 9px; border-radius: 20px; }
   .lhouse .cap { display: none; }
   /* a card open: the little house steps aside (too small to tap beside the card; the card's title, in its floor's
      colour, says the floor) */
@@ -427,6 +434,10 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
 }
 @media (max-height: 520px) and (min-width: 820px) { .vmore { max-height: calc(100% - 100px); overflow: auto; } }
 /* ---------- very narrow phones ---------- */
+/* narrower than an everyday phone (375 and less): the little house and its arrows don't fit beside the bar, so they sit just above it */
+@media (max-width: 379px) { .lhouse { bottom: calc(76px + var(--sb)); } }
+/* same between 820 and 959 px wide (an iPad upright, a phone on its side), where the bar sits in the middle */
+@media (min-width: 820px) and (max-width: 959px) { .lhouse { bottom: calc(76px + var(--sb)); } }
 @media (max-width: 359px) {
   .findbar .round, .vbar .b { width: 40px; height: 40px; }
   .findbar { gap: 6px; }

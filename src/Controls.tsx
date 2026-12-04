@@ -27,6 +27,8 @@ const ICON = {
   grid: '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
   pen: '<path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z"/><path d="M13.5 7l3 3"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  chevUp: '<path d="M6 15l6-6 6 6"/>',
+  chevDown: '<path d="M6 9l6 6 6-6"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
   offline: '<path d="M3 3l18 18"/><path d="M8.5 8.6A7 7 0 0 0 6 14a4 4 0 0 0 1 7.5h10.5M11 6.2A7 7 0 0 1 18.4 13 3.5 3.5 0 0 1 20 19.6"/>',
 };
@@ -159,12 +161,14 @@ export function LittleHouse({ level, counts, onLevel }: { level: Level; counts: 
   };
   const onUp = () => { start.current = null; };
   const tap = (l: Level) => { if (swiped.current) { swiped.current = false; return; } go(l); };
+  const step = (d: number) => { if (swiped.current) { swiped.current = false; return; } go(level + d); };
   const on = (k: FloorKey) => (k === sel ? ' on' : '');
   // windows on a storey: light panes, white when it's the one you're on
   const wins = (y: number, xs: number[]) => xs.map(x => <rect key={x} className="win" x={x - 3} y={y} width="6" height="8" rx="1" />);
   return (
     <div className="lhouse glass" data-f={sel} role="group" aria-label={`Floors, on the ${FLOOR_WORD[sel].toLowerCase()}`} title="Floors (Page Up / Page Down)"
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+      <div className="lh-main">
       <div className="lh-pic">
         <svg viewBox="-1 7 82 73" aria-hidden="true">
           <g className={`st attic${on('attic')}`}><polygon points="6,29 74,29 60,10 20,10" /><rect className="win" x="36" y="16" width="8" height="8" rx="1.5" /></g>
@@ -180,6 +184,12 @@ export function LittleHouse({ level, counts, onLevel }: { level: Level; counts: 
         </button>
       </div>
       <span className="cap" aria-hidden="true">{LEVELS[level]}</span>
+      </div>
+      {/* up and down arrows beside it, like the Sims' floor arrows (Mimi, Dec 4: tapping the storeys alone felt unclear) */}
+      <div className="lh-arrows">
+        <button className="lh-arrow" disabled={level === 2} aria-label="Up a floor" title="Up a floor (Page Up)" onClick={() => step(1)}><Ico n="chevUp" /></button>
+        <button className="lh-arrow" disabled={level === 0} aria-label="Down a floor" title="Down a floor (Page Down)" onClick={() => step(-1)}><Ico n="chevDown" /></button>
+      </div>
       <span className="sr" aria-live="polite">{LEVELS[level]}</span>
     </div>
   );

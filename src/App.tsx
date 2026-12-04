@@ -669,7 +669,7 @@ export default function App() {
           <h2>Quick tour</h2>
           <ul>
             <li><Ico n={WALL_ICON.cut} />Walls: up, cutaway or down</li>
-            <li><Ico n="home" /><span>Tap a floor on the little house<span className="ph">, or swipe it</span></span></li>
+            <li><Ico n="home" /><span>Tap a floor on the little house, or its arrows<span className="ph">, or swipe it</span></span></li>
             <li><Ico n="turnR" /><span>Turn the house<span className="lp"> and zoom</span><span className="ph">, pinch to zoom</span></span></li>
             <li><Ico n="more" /><span>Drag, look, garden and the sun<span className="ph">, the estate, help and log in</span></span></li>
             <li><Ico n="dots" />Dots: where things are stored</li>
@@ -843,7 +843,7 @@ export default function App() {
         <section className="pop helpcard glass" id="helpcard" aria-label="Help" tabIndex={-1}>
           <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture, finding my stuff and doors that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
           <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
-          <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom. Swipe the little house up or down to change floors.</p>
+          <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom. Tap the little house's arrows, or swipe it up or down, to change floors.</p>
           <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
           {micOk && <p className="how">Or tap the mic and say it: <b>gloves, scarf and hat in the wardrobe</b>.</p>}
           <button className="pill soft" onClick={() => { setHelp(false); setTour(true); }}>Show the quick tour</button>
