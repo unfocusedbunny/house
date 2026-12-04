@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
 import { HouseView, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
 import { SPOTS, type SpotDef } from './data/spots';
 import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
@@ -881,7 +881,8 @@ export default function App() {
           onThing={(id, el) => {
             // the menu pops out beside the card (laptop) or above it (phone), so it doesn't sit on the list
             const r = el.getBoundingClientRect(), c = el.closest('.card')!.getBoundingClientRect();
-            setPie(wide() ? { kind: 'thing', id, x: c.left - 230, y: r.top + r.height / 2 } : { kind: 'thing', id, x: window.innerWidth / 2, y: c.top - 160 });
+            const roomLeft = c.left >= window.innerWidth - c.right;
+            setPie(wide() ? { kind: 'thing', id, x: roomLeft ? c.left - 230 : c.right + 230, y: r.top + r.height / 2 } : { kind: 'thing', id, x: window.innerWidth / 2, y: c.top - 160 });
           }}
         />
       ) : null}
@@ -1046,8 +1047,12 @@ function useEstate(view: ViewState | null, v: HouseView | null, onError: () => v
 // Dots on the storage spots, in the style of Mimi's cell model: a white dot with an ink outline in a soft halo.
 // They follow the house every frame it's drawn; React only re-renders when the list changes.
 // The open one is ink, your own pins have a dashed halo, search matches stay strong while the rest fade.
+// The open dot is tied to its card by a dotted line (Mimi's pick, Dec 4), so you can see which spot the card is
+// about even after you drag the card away. It runs from the dot to the nearest edge of the card.
+let redrawTether: (() => void) | null = null;   // the card calls this while you drag it (no frame is drawn then)
 function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean; out: number; floor: FloorKey }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
   const box = useRef<HTMLDivElement>(null);
+  const tether = useRef<SVGSVGElement>(null);
   const { v } = p;
   useEffect(() => {
     const pts = new Map<string, ScreenSpot>();
@@ -1059,14 +1064,35 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
         if (b.hidden !== !show) b.hidden = !show;
         if (show) b.style.transform = `translate3d(${q!.x.toFixed(1)}px, ${q!.y.toFixed(1)}px, 0)`;
       }
+      const t = tether.current;
+      if (!t) return;
+      const q = p.sel ? pts.get(p.sel) : undefined;
+      const card = q?.on ? document.querySelector<HTMLElement>('.find .card:not(.dictate)') : null;
+      let ok = false;
+      if (card) {
+        // the nearest point on the card, a little in from its round corners (the line tucks under the card)
+        const r = card.getBoundingClientRect();
+        const cx = Math.min(Math.max(q!.x, r.left + 16), r.right - 16), cy = Math.min(Math.max(q!.y, r.top + 16), r.bottom - 16);
+        const dx = cx - q!.x, dy = cy - q!.y, d = Math.hypot(dx, dy);
+        if (d > 56) {   // (a dot right beside or under the card needs no line)
+          const k = 14 / d, a = `${(q!.x + dx * k).toFixed(1)}`, b = `${(q!.y + dy * k).toFixed(1)}`;
+          for (const l of t.children) { l.setAttribute('x1', a); l.setAttribute('y1', b); l.setAttribute('x2', cx.toFixed(1)); l.setAttribute('y2', cy.toFixed(1)); }
+          ok = true;
+        }
+      }
+      if (t.style.display !== (ok ? '' : 'none')) t.style.display = ok ? '' : 'none';
     };
     draw();
+    redrawTether = draw;
     // nothing to show (dots off, nothing open or found): no work per frame, and no wall check either
-    if (!p.dots && !p.sel && !p.hits?.size) return;
+    if (!p.dots && !p.sel && !p.hits?.size) return () => { if (redrawTether === draw) redrawTether = null; };
     v.onFrame = draw;
-    return () => { if (v.onFrame === draw) v.onFrame = undefined; };
+    return () => { if (v.onFrame === draw) v.onFrame = undefined; if (redrawTether === draw) redrawTether = null; };
   }, [v, p.list, p.sel, p.hits, p.dots]);
+  const selFloor = p.list.find(m => m.id === p.sel)?.floor ?? 'ground';
   return (
+    <>
+    <svg className="tether" data-f={selFloor} ref={tether} style={{ display: 'none' }} aria-hidden="true"><line className="halo" /><line className="ln" /></svg>
     <div className="markers" ref={box}>
       {p.list.map(m => {
         const sel = m.id === p.sel, hit = !!p.hits?.has(m.id);
@@ -1086,7 +1112,49 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
         );
       })}
     </div>
+    </>
   );
+}
+
+// On a laptop you can drag the card anywhere by its top (the grab bar, the name), and the dotted line follows.
+// It stays on screen, and opens in its usual place next time (remembering the spot you dragged it to is parked).
+function useCardDrag() {
+  const ref = useRef<HTMLElement>(null);
+  const off = useRef({ x: 0, y: 0 });
+  const grab = useRef<{ x0: number; y0: number; dx: number; dy: number; r: DOMRect } | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => redrawTether?.());   // list to pictures, a thing added: the line follows the new edge
+    ro.observe(el);
+    const reset = () => { off.current = { x: 0, y: 0 }; el.style.translate = ''; redrawTether?.(); };
+    window.addEventListener('resize', reset);
+    return () => { ro.disconnect(); window.removeEventListener('resize', reset); };
+  }, []);
+  return {
+    ref,
+    onAnimationEnd: () => redrawTether?.(),
+    onPointerDown: (e: RPointerEvent<HTMLElement>) => {
+      const t = e.target as HTMLElement;
+      if (!wide() || e.button !== 0 || !t.closest('.head, .grab') || t.closest('button, input, select, textarea, a, form')) return;
+      grab.current = { x0: e.clientX, y0: e.clientY, dx: off.current.x, dy: off.current.y, r: e.currentTarget.getBoundingClientRect() };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.classList.add('dragging');
+      e.preventDefault();
+    },
+    onPointerMove: (e: RPointerEvent<HTMLElement>) => {
+      const g = grab.current;
+      if (!g) return;
+      const m = 8, left = g.r.left - g.dx, top = g.r.top - g.dy;   // where it sits undragged
+      const x = Math.min(Math.max(g.dx + e.clientX - g.x0, m - left), window.innerWidth - m - g.r.width - left);
+      const y = Math.min(Math.max(g.dy + e.clientY - g.y0, m - top), window.innerHeight - m - g.r.height - top);
+      off.current = { x, y };
+      e.currentTarget.style.translate = `${x}px ${y}px`;
+      redrawTether?.();
+    },
+    onPointerUp: (e: RPointerEvent<HTMLElement>) => { grab.current = null; e.currentTarget.classList.remove('dragging'); },
+    onPointerCancel: (e: RPointerEvent<HTMLElement>) => { grab.current = null; e.currentTarget.classList.remove('dragging'); },
+  };
 }
 
 type CardMode = 'list' | 'rename' | 'add';
@@ -1123,8 +1191,9 @@ function SpotCard(p: {
     return (hi || bits) ? <small className="meta">{hi && <b className="found">Found it.</b>}{hi && bits ? ' ' : ''}{bits}</small> : null;
   };
   const tint = { '--tint': `var(--${p.floor})`, '--tint-t': `var(--${p.floor}-t)` } as CSSProperties;
+  const drag = useCardDrag();
   return (
-    <section className="card glass" aria-label={p.spot.label} style={tint}>
+    <section className="card glass" aria-label={p.spot.label} style={tint} {...drag}>
       <div className="grab" aria-hidden="true" />
       <div className="head">
         {naming ? (
