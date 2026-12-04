@@ -14,7 +14,13 @@ export type EstateMode = 'off' | 'loading' | 'on';
 export type ViewState = { level: Level; walls: Walls; garden: GardenMode; sun: number; move: boolean; ready: boolean; look: AppLook; estate: EstateMode };
 export type SpotInfo = { id: string; level: Level; indoor: boolean; found: boolean };
 // a pin you dropped yourself: a point in the house (three's x, y, z) on a floor
-type Mover = { obj: THREE.Object3D; slide: boolean; axis: THREE.Vector3; amount: number; restQ: THREE.Quaternion; restP: THREE.Vector3; t: number; to: 0 | 1 };
+// `box`: where it is shut, in the house; `path`: for a drawer, the space it slides through; `doors`: the doors in
+// front of a drawer (they open first), `inside`: the drawers behind a door (they close first); `wait`: seconds left
+// before it starts moving
+type Mover = {
+  obj: THREE.Object3D; slide: boolean; axis: THREE.Vector3; amount: number; restQ: THREE.Quaternion; restP: THREE.Vector3; t: number; to: 0 | 1;
+  box: THREE.Box3; path: THREE.Box3 | null; doors: Mover[]; inside: Mover[]; wait: number;
+};
 const OPEN_SECS = 0.7;
 
 export type PinDef = { id: string; pos: [number, number, number]; level: Level };
@@ -973,25 +979,51 @@ export class HouseView {
 
   // ---------- doors and drawers ----------
   private collectMovers() {
+    const fresh: Mover[] = [];
     this.house.traverse(o => {
       const u = o.userData as { move?: string; axis?: number[]; dir?: number[]; angle?: number; dist?: number };
       if (this.movers.has(o) || (u.move !== 'swing' && u.move !== 'slide')) return;
       const slide = u.move === 'slide', v = slide ? u.dir : u.axis, amt = slide ? u.dist : u.angle;
       if (!Array.isArray(v) || v.length !== 3 || typeof amt !== 'number') return;
-      this.movers.set(o, {
+      const m: Mover = {
         obj: o, slide, axis: new THREE.Vector3(v[0], v[1], v[2]).normalize(),
         amount: slide ? amt : THREE.MathUtils.degToRad(amt),
         restQ: o.quaternion.clone(), restP: o.position.clone(), t: 0, to: 0,
-      });
+        box: new THREE.Box3().setFromObject(o).expandByScalar(-0.005), path: null, doors: [], inside: [], wait: 0,
+      };
+      if (slide && o.parent) {   // the space a drawer slides through, from shut to all the way out
+        const out = m.axis.clone().multiplyScalar(amt).applyMatrix3(new THREE.Matrix3().setFromMatrix4(o.parent.matrixWorld));
+        m.path = m.box.clone().union(m.box.clone().translate(out));
+      }
+      this.movers.set(o, m);
+      fresh.push(m);
     });
+    // A drawer behind doors (the wardrobe, Mimi Dec 4): a door is in front of it if it stands in the drawer's way out.
+    // Then opening the drawer opens those doors first, and shutting a door shuts the drawers behind it first.
+    for (const a of fresh) for (const b of this.movers.values()) {
+      const [dr, door] = a.slide ? [a, b] : [b, a];
+      if (dr === door || !dr.slide || door.slide || !dr.path?.intersectsBox(door.box) || dr.doors.includes(door)) continue;
+      dr.doors.push(door); door.inside.push(dr);
+    }
+  }
+  // Open or shut one door or drawer, minding what's in the way: the doors in front of a drawer swing open first
+  // (the drawer waits until they're most of the way), and a door waits for the drawers behind it to go back in.
+  private moveTo(m: Mover, to: 0 | 1) {
+    if (m.to === to) return;
+    let wait = 0;
+    for (const o of to ? m.doors : m.inside) {
+      if (o.to !== to) { o.to = to; o.wait = 0; this.moving.add(o); }
+      wait = Math.max(wait, (to ? 1 - o.t : o.t) * OPEN_SECS * 0.75);
+    }
+    m.to = to; m.wait = wait;
+    this.moving.add(m);
   }
   private moverOf(o: THREE.Object3D): Mover | null {
     for (let k: THREE.Object3D | null = o; k && k !== this.house; k = k.parent) { const m = this.movers.get(k); if (m) return m; }
     return null;
   }
   private toggle(m: Mover) {
-    m.to = m.to ? 0 : 1;
-    this.moving.add(m);
+    this.moveTo(m, m.to ? 0 : 1);
     this.kick();
   }
   // every door and drawer of one storage spot (for "Open" / "Close" in its menu)
@@ -1003,16 +1035,17 @@ export class HouseView {
   canOpen(id: string) { return this.spotMovers(id).length > 0; }
   isOpen(id: string) { return this.spotMovers(id).some(m => m.to === 1); }
   setOpen(id: string, open: boolean) {
-    for (const m of this.spotMovers(id)) if (m.to !== (open ? 1 : 0)) { m.to = open ? 1 : 0; this.moving.add(m); }
+    for (const m of this.spotMovers(id)) this.moveTo(m, open ? 1 : 0);
     if (this.moving.size) this.kick();
   }
   /** Close every door and drawer that's open. */
   closeAll() {
-    for (const m of this.movers.values()) if (m.to || m.t) { m.to = 0; this.moving.add(m); }
+    for (const m of this.movers.values()) if (m.to || m.t) this.moveTo(m, 0);
     if (this.moving.size) this.kick();
   }
   private stepMovers(sec: number) {
     for (const m of this.moving) {
+      if (m.wait > 0) { m.wait -= sec; continue; }   // waiting for a door (or a drawer) to get out of the way
       const d = sec / OPEN_SECS;
       m.t = m.to ? Math.min(1, m.t + d) : Math.max(0, m.t - d);
       const e = m.t * m.t * (3 - 2 * m.t);   // smoothstep, like the model's own viewer

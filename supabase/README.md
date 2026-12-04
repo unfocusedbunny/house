@@ -7,6 +7,8 @@ Run the files in order in Supabase → SQL Editor (paste, Run). Each one is safe
    of the examples before running; they never go in this public repo.
 3. `03_spots.sql`: your own pins and new names for spots, and categories.
 4. `04_hidden_dots.sql`: hiding a spot's dot.
+5. `05_moved_and_lent.sql`: who moved each thing, when and from where, and lending. Put your own email in its last-but-one
+   line first (the other member gets the second name).
 
 ## Login emails with a code
 

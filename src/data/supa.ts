@@ -3,6 +3,7 @@
 // (only logged-in, invited people) decide who sees what.
 import { createClient, type SupabaseClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { CustomSpot, Item, ItemEdit, Store } from './store';
+import { OFFLINE, writeSaved } from './saved';
 import type { Level } from '../three/HouseView';
 
 const URL = 'https://jjnozkalnmfxsycazcsl.supabase.co';
@@ -11,8 +12,22 @@ const KEY = 'sb_publishable_ZymGv8XvfuM9aHBGvkFhsA_4SVsv5l-';
 let client: SupabaseClient | null = null;
 export const supa = () => (client ??= createClient(URL, KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }));
 
-type Row = { id: string; name: string; spot_id: string; category?: string | null; updated_at: string };
-const toItem = (r: Row): Item => ({ id: r.id, name: r.name, spotId: r.spot_id, category: r.category ?? null, updatedAt: Date.parse(r.updated_at) });
+type Row = {
+  id: string; name: string; spot_id: string; category?: string | null; updated_at: string;
+  moved_at?: string | null; moved_by?: string | null; moved_from?: string | null; lent_to?: string | null; lent_at?: string | null;
+};
+const time = (t: string | null | undefined) => (t ? Date.parse(t) : null);
+const toItem = (r: Row): Item => ({
+  id: r.id, name: r.name, spotId: r.spot_id, category: r.category ?? null, updatedAt: Date.parse(r.updated_at),
+  movedAt: time(r.moved_at), movedBy: r.moved_by ?? null, movedFrom: r.moved_from ?? null,
+  lentTo: r.lent_to ?? null, lentAt: time(r.lent_at),
+});
+// what each version of the database has (newest first): the app works with any of them while a setup step is still to run
+const COLS = [
+  'id,name,spot_id,category,updated_at,moved_at,moved_by,moved_from,lent_to,lent_at',   // 05_moved_and_lent.sql
+  'id,name,spot_id,category,updated_at',   // 03_spots.sql
+  'id,name,spot_id,updated_at',
+];
 const sortItems = (a: Item[]) => a.sort((x, y) => y.updatedAt - x.updatedAt);
 
 export async function currentEmail() {
@@ -55,10 +70,17 @@ const toSpot = (r: SpotRow): CustomSpot => ({
   level: r.level === null ? null : (Math.max(0, Math.min(2, r.level)) as Level),
   hidden: !!r.hidden,
 });
+const SETUP_05 = 'Lending needs a one-time setup in Supabase first (05_moved_and_lent.sql).';
 const SETUP_HIDE = 'Hiding dots needs a one-time setup in Supabase first (04_hidden_dots.sql).';
 
 export class SupaStore implements Store {
   readonly kind = 'real' as const;
+  private readonly userId: string;
+  private readonly email: string;
+  private loaded = false;   // the list came in at least once: from then on a copy is kept on this device
+  private saveT = 0;
+  private synced = 0;   // when the list last came from the database (the "your list from 10:20" on the saved copy)
+  private people = new Map<string, string>();   // who's who: the names for "Sam moved it" (05_moved_and_lent.sql)
   private items: Item[] = [];
   private spots: CustomSpot[] = [];
   private subs = new Set<(items: Item[]) => void>();
@@ -67,16 +89,21 @@ export class SupaStore implements Store {
   private spotChannel: RealtimeChannel | null = null;
   private pending = new Map<string, Item>();   // added here, not saved yet
   private hideCol = false;   // the "hidden" column exists (04_hidden_dots.sql was run)
+  private cols = 0;   // which COLS the database has (0: all of them)
   private stopped = false;
   private sb = supa();
+  constructor(userId: string, email: string) { this.userId = userId; this.email = email; }
 
   async start() {
-    // a hiccup on the spots (pins, renames) must not stop you from seeing your things
-    await Promise.all([this.refresh(), this.refreshSpots().catch(() => {})]);
+    // a hiccup on the spots (pins, renames) or the names must not stop you from seeing your things
+    await Promise.all([this.refresh(), this.refreshSpots().catch(() => {}), this.loadPeople().catch(() => {})]);
     if (this.stopped) return this;   // logged out while it was loading: don't open anything that nobody closes
+    this.loaded = true; this.save();
+    window.addEventListener('pagehide', this.flush);   // closing the app right after a change: still save it
     // phone and laptop keep each other up to date; every (re)connect catches up on what was missed
     this.channel = this.sb.channel('items-' + crypto.randomUUID())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, p => {
+        this.synced = Date.now();
         if (p.eventType === 'DELETE') this.items = this.items.filter(i => i.id !== (p.old as Row).id);
         else {
           const it = toItem(p.new as Row);
@@ -102,6 +129,8 @@ export class SupaStore implements Store {
   }
   stop() {
     this.stopped = true;
+    clearTimeout(this.saveT); this.saveT = 0;
+    window.removeEventListener('pagehide', this.flush);
     for (const c of [this.channel, this.spotChannel]) if (c) this.sb.removeChannel(c);
     this.channel = this.spotChannel = null;
     document.removeEventListener('visibilitychange', this.onVisible);
@@ -110,10 +139,12 @@ export class SupaStore implements Store {
 
   private async refresh() {
     const get = (cols: string) => this.sb.from('items').select(cols).order('updated_at', { ascending: false });
-    let res = await get('id,name,spot_id,category,updated_at');
-    if (missing(res.error)) res = await get('id,name,spot_id,updated_at');   // no category column yet
+    let n = 0, res = await get(COLS[0]);
+    while (missing(res.error) && n < COLS.length - 1) res = await get(COLS[++n]);   // a setup step not run yet
     if (res.error) throw new Error(res.error.message);
+    this.cols = n;
     if (this.stopped) return;
+    this.synced = Date.now();
     const rows = (res.data as unknown as Row[]).map(toItem);
     const ids = new Set(rows.map(r => r.id));
     this.items = sortItems([...rows, ...[...this.pending.values()].filter(p => !ids.has(p.id))]);
@@ -130,13 +161,37 @@ export class SupaStore implements Store {
     this.spots = (data as unknown as SpotRow[]).map(toSpot);
     this.emitSpots();
   }
-  private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); }
-  private emitSpots() { const copy = [...this.spots]; for (const s of this.spotSubs) s(copy); }
+  // the two names, once (they don't change)
+  private async loadPeople() {
+    const { data, error } = await this.sb.rpc('house_people');
+    if (error || this.stopped) return;   // 05_moved_and_lent.sql not run yet: things just don't say who
+    this.people = new Map((data as { id: string; name: string }[]).map(p => [p.id, p.name]));
+    this.emit();
+  }
+  who(id: string | null | undefined) { return !id ? null : id === this.userId ? 'you' : this.people.get(id) ?? null; }
+  private emit() { const copy = [...this.items]; for (const s of this.subs) s(copy); this.save(); }
+  private emitSpots() { const copy = [...this.spots]; for (const s of this.spotSubs) s(copy); this.save(); }
+  // the copy for no signal: written a moment after the list changes (once, for a burst of changes)
+  // (only what the database has: a thing still being saved, or one whose save failed, stays out)
+  private save() {
+    if (!this.loaded || this.stopped) return;
+    clearTimeout(this.saveT);
+    this.saveT = window.setTimeout(this.flush, 500);
+  }
+  private flush = () => {
+    if (!this.saveT || this.stopped) return;
+    clearTimeout(this.saveT); this.saveT = 0;
+    const items = this.items.filter(i => !this.pending.has(i.id));
+    writeSaved({ userId: this.userId, email: this.email, at: this.synced || Date.now(), items, spots: this.spots, people: [...this.people] });
+  };
+  // with no signal, say so at once (instead of a long wait and a puzzling error)
+  private online() { if (!navigator.onLine) throw new Error(OFFLINE); }
   subscribe(cb: (items: Item[]) => void) { this.subs.add(cb); cb([...this.items]); return () => { this.subs.delete(cb); }; }
   subscribeSpots(cb: (spots: CustomSpot[]) => void) { this.spotSubs.add(cb); cb([...this.spots]); return () => { this.spotSubs.delete(cb); }; }
 
   async add(name: string, spotId: string, category: string | null = null) {
-    const it: Item = { id: crypto.randomUUID(), name, spotId, category, updatedAt: Date.now() };
+    this.online();
+    const it: Item = { id: crypto.randomUUID(), name, spotId, category, updatedAt: Date.now(), movedAt: Date.now(), movedBy: this.userId, movedFrom: null };
     this.items = [it, ...this.items]; this.pending.set(it.id, it); this.emit();   // show it at once, save behind the scenes
     const row: Record<string, unknown> = { id: it.id, name, spot_id: spotId };
     if (category) row.category = category;
@@ -145,12 +200,25 @@ export class SupaStore implements Store {
     if (error) { this.items = this.items.filter(i => i.id !== it.id); this.emit(); throw new Error(missing(error) ? SETUP : 'Could not save: ' + error.message); }
     return it;
   }
-  async move(id: string, spotId: string) { await this.update(id, { spotId }, { spot_id: spotId }, 'Could not move it: '); }
+  // (the database stamps who moved it and when; this is only the quick guess until its answer comes back)
+  async move(id: string, spotId: string) {
+    this.online();
+    const from = this.items.find(i => i.id === id)?.spotId;
+    const local: Partial<Item> = from && from !== spotId ? { spotId, movedAt: Date.now(), movedBy: this.userId, movedFrom: from } : { spotId };
+    await this.update(id, local, { spot_id: spotId }, 'Could not move it: ');
+  }
   async edit(id: string, patch: ItemEdit) {
+    this.online();
     const row: Record<string, unknown> = {};
     if (patch.name !== undefined) row.name = patch.name;
     if (patch.category !== undefined) row.category = patch.category;
     await this.update(id, patch, row, 'Could not change it: ');
+  }
+  async lend(id: string, to: string | null) {
+    this.online();
+    if (this.cols) await this.refresh().catch(() => {});   // maybe 05 was run since the app opened
+    if (this.cols) throw new Error(SETUP_05);
+    await this.update(id, { lentTo: to, lentAt: to ? Date.now() : null }, { lent_to: to }, 'Could not save it: ');
   }
   // If saving fails, only that one thing goes back, and only if nothing newer replaced it meanwhile.
   private async update(id: string, local: Partial<Item>, row: Record<string, unknown>, fail: string) {
@@ -169,6 +237,7 @@ export class SupaStore implements Store {
     }
   }
   async remove(id: string) {
+    this.online();
     const prev = this.items.find(i => i.id === id);
     this.items = this.items.filter(i => i.id !== id); this.emit();
     const { error } = await this.sb.from('items').delete().eq('id', id);
@@ -179,6 +248,7 @@ export class SupaStore implements Store {
   }
 
   async saveSpot(sp: CustomSpot) {
+    this.online();
     if (sp.hidden && !this.hideCol) await this.refreshSpots().catch(() => {});   // maybe 04 was run since the app opened
     if (sp.hidden && !this.hideCol) throw new Error(SETUP_HIDE);
     const prev = this.spots.find(x => x.id === sp.id);
@@ -193,6 +263,7 @@ export class SupaStore implements Store {
     }
   }
   async removeSpot(id: string) {
+    this.online();
     const prev = this.spots.find(x => x.id === id);
     this.spots = this.spots.filter(x => x.id !== id); this.emitSpots();
     const { error } = await this.sb.from('spots').delete().eq('id', id);

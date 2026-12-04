@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { HouseView, LEVELS, SUNS, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
 import { SPOTS, type SpotDef } from './data/spots';
 import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
+import { clearSaved, OFFLINE, readSaved, SavedStore } from './data/saved';
 import { confidentSpot, findItems, rankSpots, sameName, searchSpots, splitAdd, takeCategory, thingName } from './data/parse';
 import Lab from './Lab';
 import { Pie, type PieItem } from './Pie';
@@ -39,6 +40,11 @@ export default function App() {
   const [meta, setMeta] = useState<Record<string, SpotMeta>>({});
   const [store, setStore] = useState<Store>(() => new DemoStore());
   const [email, setEmail] = useState<string | null>(null);
+  // no signal: navigator says so, or the list couldn't load and the copy saved on this device is showing (since when)
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [stale, setStale] = useState<number | null>(null);
+  const staleRef = useRef<number | null>(null);
+  const setStaleAt = (at: number | null) => { staleRef.current = at; setStale(at); };
   const [loginOpen, setLoginOpen] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [customs, setCustoms] = useState<CustomSpot[]>([]);
@@ -54,6 +60,7 @@ export default function App() {
   // the round menu (Sims-style) on a spot or on a thing in the card, centred where you tapped
   const [pie, setPie] = useState<null | { kind: 'spot' | 'thing'; id: string; x: number; y: number }>(null);
   const [editId, setEditId] = useState<string | null>(null);     // the thing open in the card's editor
+  const [editLend, setEditLend] = useState(false);               // ...and the editor is "Lend to…", not its name and category
   const [cardMode, setCardMode] = useState<CardMode>('list');    // the card's name field, or its add box focused
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const say = (text: string, undo?: () => void) => setToast({ text, undo });
@@ -86,39 +93,83 @@ export default function App() {
   }, []);
   const toDemo = useCallback(() => {
     real.current?.store.stop(); real.current = null;
+    clearSaved(); setStaleAt(null);
     setEmail(null); setStore(new DemoStore()); closeAll();
   }, [closeAll]);
+  const storeRef = useRef(store);
+  storeRef.current = store;
+  const retry = useRef<() => void>(() => {});   // try the live list again (signal's back, or the phone woke up)
   const startAuth = useCallback(async () => {
     if (authOn.current) return;
     authOn.current = true;
+    // your list from last time shows at once, also with no signal; the live one takes over as soon as it's in
+    const saved = readSaved();
+    if (saved) { setStore(new SavedStore(saved)); setEmail(saved.email); }
     const m = await loadSupa();
     const hash = new URLSearchParams(location.hash.slice(1));
     if (hash.get('error_description')) {   // an old or refused login link
       say('Login link didn’t work: ' + hash.get('error_description'));
       history.replaceState(null, '', location.pathname);
     }
+    const showingSaved = (userId?: string) => { const s = storeRef.current; return s instanceof SavedStore && (!userId || s.saved.userId === userId) ? s : null; };
+    const keepSaved = (s: SavedStore) => {
+      if (staleRef.current === null) say(offlineNote(s.saved.at));   // once, not on every retry
+      setStaleAt(s.saved.at);
+    };
     const apply = async (session: { user: { id: string; email?: string } } | null) => {
-      // the login ran out or was ended elsewhere: say so, or new things would quietly land in the demo
-      if (!session) { if (real.current) { toDemo(); say('You were logged out. Log in again to see your own list.'); } return; }
+      if (!session) {
+        // still logged in on this device, but there was no signal to renew the login: keep showing the saved list
+        const sv = showingSaved();
+        if (sv && hasSession()) { keepSaved(sv); return; }
+        // the login ran out or was ended elsewhere: say so, or new things would quietly land in the demo
+        if (real.current || sv) { toDemo(); say('You were logged out. Log in again to see your own list.'); }
+        return;
+      }
       if (real.current?.userId === session.user.id) return;   // already showing their list
       real.current?.store.stop();
-      const st = new m.SupaStore();
+      const st = new m.SupaStore(session.user.id, session.user.email ?? 'you');
       real.current = { store: st, userId: session.user.id };
-      try { await st.start(); } catch (e) {
+      // with the saved copy showing, a barely-there signal shouldn't keep it waiting: after 10 s it counts as no signal
+      const slow = showingSaved(session.user.id) ? new Promise<never>((_, no) => setTimeout(() => no(new Error('slow')), 10000)) : null;
+      try { await (slow ? Promise.race([st.start(), slow]) : st.start()); } catch (e) {
         if (real.current?.store === st) real.current = null;   // so the next try starts fresh
         st.stop();
+        const sv = showingSaved(session.user.id);
+        if (sv) { keepSaved(sv); return; }   // no signal (or the database didn't answer): the saved copy stays
         throw e;
       }
       if (real.current?.store !== st) return;   // replaced while loading
-      setEmail(session.user.email ?? 'you'); setStore(st); closeAll(); setLoginOpen(false);
+      const same = !!showingSaved(session.user.id);   // the saved copy of the same list: leave open what's open
+      setEmail(session.user.email ?? 'you'); setStore(st); setStaleAt(null); setLoginOpen(false);
+      if (!same) closeAll();
       if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
     };
     // fires once with the current session, then on log in / log out (also from other tabs)
     m.supa().auth.onAuthStateChange((_ev, session) => {
       setTimeout(() => apply(session).catch(e => say('Login trouble: ' + (e.message || e))), 0);
     });
+    retry.current = () => { m.supa().auth.getSession().then(r => apply(r.data.session)).catch(() => {}); };
   }, [toDemo, closeAll]);
-  useEffect(() => { if (hasSession()) startAuth().catch(e => say('Login trouble: ' + (e.message || e))); }, [startAuth]);
+  // someone logged in here before: their list (a saved copy left behind after logging out never shows)
+  useEffect(() => { if (hasSession()) startAuth().catch(e => say('Login trouble: ' + (e.message || e))); else clearSaved(); }, [startAuth]);
+  // showing the saved copy: try the live list again every half minute (a phone can say it's online when it
+  // barely is), and at once when the signal comes back or the phone wakes up
+  useEffect(() => {
+    if (stale === null) return;
+    const t = setInterval(() => { if (navigator.onLine && !document.hidden) retry.current(); }, 30000);
+    return () => clearInterval(t);
+  }, [stale]);
+  useEffect(() => {
+    const again = () => { if (staleRef.current !== null && navigator.onLine && !document.hidden) retry.current(); };
+    const on = () => { setOnline(true); again(); }, off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      window.removeEventListener('online', on); window.removeEventListener('offline', off);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, []);
+  const offline = !!email && (!online || stale !== null);
 
   const logout = async () => {
     const m = await loadSupa();
@@ -189,6 +240,22 @@ export default function App() {
     const used = new Set(items.map(i => i.category).filter((c): c is string => !!c));
     return [...new Set([...CATEGORIES, ...used])].sort((a, b) => a.localeCompare(b));
   }, [items]);
+
+  // "Sam moved it here yesterday, from Shoe rack" / "You put it here on Dec 3"
+  const movedNote = (it: Item) => {
+    if (it.lentTo) return `Lent to ${it.lentTo} ${since(it.lentAt)}`;
+    if (!it.movedAt) return null;
+    const who = store.who(it.movedBy), t = when(it.movedAt);
+    if (!it.movedFrom) return `${who ? capital(who) + ' put it here' : 'Put here'} ${t}`;
+    const from = spotOf.get(it.movedFrom)?.label;
+    return `${who ? capital(who) + ' moved it here' : 'Moved here'} ${t}${from ? `, from ${from}` : ''}`;
+  };
+  const lentOut = useMemo(() => items.filter(i => i.lentTo).sort((a, b) => (a.lentAt ?? 0) - (b.lentAt ?? 0)), [items]);
+  const borrowers = useMemo(() => [...new Set(lentOut.map(i => i.lentTo!))], [lentOut]);
+  // the last few things anyone moved this week, for the search panel
+  const recent = useMemo(() => items
+    .filter(i => i.movedFrom && i.movedAt && Date.now() - i.movedAt < 7 * DAY && spotOf.has(i.spotId))
+    .sort((a, b) => b.movedAt! - a.movedAt!).slice(0, 4), [items, spotOf]);
 
   // ---------- opening a spot, searching, adding ----------
   const go = (sid: string, iid: string | null = null) => {
@@ -344,6 +411,8 @@ export default function App() {
   useEffect(() => {
     if (!settled) return;
     viewRef.current?.startIntro();
+    // the offline copy (scripts/sw.js), set up a few seconds after the house is in, so it never competes with it
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) setTimeout(() => navigator.serviceWorker.register('/sw.js').catch(() => {}), 3000);
     const t = setTimeout(() => setCurtain(false), 400);
     return () => clearTimeout(t);
   }, [settled]);
@@ -429,9 +498,18 @@ export default function App() {
     }
     return floors;
   };
+  const lend = (it: Item, to: string) => safely(store.lend(it.id, to).then(() => say(`Lent “${it.name}” to ${to}`)));
+  const gotBack = (it: Item) => safely(store.lend(it.id, null).then(() => say(`“${it.name}” is back`, () => { setToast(null); lend(it, it.lentTo!); })));
+  const editThing = (id: string, lending: boolean) => {
+    if (offline) { say(OFFLINE); return; }   // say so now, not after typing it all in
+    setCardMode('list'); setEditLend(lending); setEditId(id);
+  };
   const thingMenu = (it: Item): PieItem[] => [
     { label: 'Move to', sub: [...moveTree(it.spotId, to => moveThing(it, to)), { label: 'A new pin', run: () => startPin(it.id) }] },
-    { label: 'Edit', run: () => { setCardMode('list'); setEditId(it.id); } },
+    { label: 'Edit', run: () => editThing(it.id, false) },
+    it.lentTo
+      ? { label: 'Got it back', hint: it.lentTo, run: () => gotBack(it) }
+      : { label: 'Lend', run: () => editThing(it.id, true) },
     { label: 'Throw out', sub: [
       { label: 'Bin', run: () => throwOut(it, 'Binned') },
       { label: 'Recycle', run: () => throwOut(it, 'Recycled') },
@@ -461,10 +539,12 @@ export default function App() {
   useEffect(() => { if (pie && !pieSpot && !pieThing) setPie(null); }, [pie, pieSpot, pieThing]);   // removed meanwhile (maybe on the other phone)
 
   const markers = useMemo(() => {
-    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id) }));
-    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true, hidden: false });
+    const out = new Map<string, number>();   // things lent out from each spot (a little arrow on its dot)
+    for (const i of lentOut) out.set(i.spotId, (out.get(i.spotId) ?? 0) + 1);
+    const list = spots.map(s => ({ id: s.id, label: s.label, mine: !!s.mine, hidden: hiddenIds.has(s.id), out: out.get(s.id) ?? 0 }));
+    if (placedAt) list.push({ id: NEW_PIN, label: 'New pin', mine: true, hidden: false, out: 0 });
     return list;
-  }, [spots, placedAt, hiddenIds]);
+  }, [spots, placedAt, hiddenIds, lentOut]);
   const sel = placing?.at ? NEW_PIN : spotId;
   const typing = !!query.trim();
 
@@ -483,7 +563,9 @@ export default function App() {
         <div className="who">
           {email ? (
             <>
-              <span className="badge home" title={`Logged in as ${email}`}>Home</span>
+              {offline
+                ? <button className="badge offline" onClick={() => { say(stale !== null ? offlineNote(stale) : OFFLINE); if (stale !== null && navigator.onLine) retry.current(); }}>Offline</button>
+                : <span className="badge home" title={`Logged in as ${email}`}>Home</span>}
               <button className="link" onClick={logout}>Log out</button>
             </>
           ) : <button className="link" onClick={() => setLoginOpen(true)}>Log in</button>}
@@ -557,6 +639,29 @@ export default function App() {
                     ))}
                   </div>
                   <p className="hint">Or type what you’re looking for. To add something: <b>boots → shoe rack</b>.</p>
+                  {recent.length > 0 && (
+                    <>
+                      <p className="lead">Moved lately</p>
+                      {recent.map(it => {
+                        const who = store.who(it.movedBy);
+                        return (
+                          <button key={it.id} className="row" onClick={() => go(it.spotId, it.id)}>
+                            <span>{it.name}</span><small>{who ? `${capital(who)} moved it` : 'Moved'} to {label(it.spotId)} {when(it.movedAt!)}</small>
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                  {lentOut.length > 0 && (
+                    <>
+                      <p className="lead">Lent out</p>
+                      {lentOut.map(it => (
+                        <button key={it.id} className="row" onClick={() => (spotOf.has(it.spotId) ? go(it.spotId, it.id) : openThing(it.id))}>
+                          <span>{it.name}</span><small>{it.lentTo} has it, {since(it.lentAt)}</small>
+                        </button>
+                      ))}
+                    </>
+                  )}
                   {lost.length > 0 && (
                     <>
                       <p className="lead">Lost things</p>
@@ -619,8 +724,9 @@ export default function App() {
                     const s = spotOf.get(it.spotId);
                     return (
                       <button key={it.id} className="row" onClick={() => (s ? go(it.spotId, it.id) : openThing(it.id))}>
-                        <span>{it.name}{it.category && <em className="tag">{it.category}</em>}</span>
-                        <small>{s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Lost: its spot is gone. Tap to move it'}</small>
+                        <span>{it.name}{it.category && <em className="tag">{it.category}</em>}{it.lentTo && <em className="tag lent">lent out</em>}</span>
+                        <small>{it.lentTo && s ? `Lent to ${it.lentTo} ${since(it.lentAt)}, goes back in ${s.label}`
+                          : s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Lost: its spot is gone. Tap to move it'}</small>
                       </button>
                     );
                   })}
@@ -641,8 +747,9 @@ export default function App() {
       ) : spot && !typing ? (
         <SpotCard
           key={spot.id}
-          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories}
+          spot={spot} where={where(spot.id)} items={items.filter(i => i.spotId === spot.id)} hi={itemId} categories={categories} note={movedNote}
           hidden={hiddenIds.has(spot.id)} mode={cardMode} onMode={setCardMode} editId={editId} onEditId={setEditId}
+          editLend={editLend} borrowers={borrowers} onLend={(it, to) => lend(it, to)}
           onClose={close}
           onRename={rename}
           onRemovePin={() => removePin(spot.id, null)}
@@ -911,7 +1018,7 @@ const PinPlusIcon = () => (
 // Dots on the storage spots, in the style of Mimi's cell model: a white dot with an ink outline in a soft halo.
 // They follow the house every frame it's drawn; React only re-renders when the list changes.
 // The open one is ink, your own pins have a dashed halo, search matches stay strong while the rest fade.
-function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
+function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boolean; hidden: boolean; out: number }[]; sel: string | null; hits: Set<string> | null; dots: boolean; onPick: (id: string, el: HTMLElement) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const { v } = p;
   useEffect(() => {
@@ -942,9 +1049,11 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
           <button
             key={m.id} data-id={m.id} data-want={want ? '1' : '0'} hidden
             className={`mk${sel ? ' sel' : ''}${hit ? ' hit' : ''}${dim ? ' dim' : ''}${m.mine ? ' mine' : ''}`}
-            aria-label={m.label} aria-haspopup="menu" onClick={e => p.onPick(m.id, e.currentTarget)}
+            aria-label={m.out ? `${m.label}, ${m.out} lent out` : m.label} aria-haspopup="menu" onClick={e => p.onPick(m.id, e.currentTarget)}
           >
-            <i /><span className="tip" aria-hidden="true">{m.label}</span>
+            <i />
+            {m.out > 0 && <b className="out" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M3 7l4-4M4 3h3v3" /></svg></b>}
+            <span className="tip" aria-hidden="true">{m.label}{m.out > 0 && <small> · {m.out} lent out</small>}</span>
           </button>
         );
       })}
@@ -954,8 +1063,9 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
 
 type CardMode = 'list' | 'rename' | 'add';
 function SpotCard(p: {
-  spot: SpotDef; where: string; items: Item[]; hi: string | null; categories: string[]; hidden: boolean;
+  spot: SpotDef; where: string; items: Item[]; hi: string | null; categories: string[]; hidden: boolean; note: (it: Item) => string | null;
   mode: CardMode; onMode: (m: CardMode) => void; editId: string | null; onEditId: (id: string | null) => void;
+  editLend: boolean; borrowers: string[]; onLend: (it: Item, to: string) => void;
   onClose: () => void; onRename: (name: string) => void; onRemovePin: () => void; onShowDot: () => void; onAdd: (name: string) => void;
   onEdit: (id: string, patch: ItemEdit) => void; onThing: (id: string, el: HTMLElement) => void;
 }) {
@@ -992,8 +1102,10 @@ function SpotCard(p: {
       {p.items.length ? (
         <ul className="things">
           {p.items.map(it => (
-            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}`}>
-              {p.editId === it.id ? (
+            <li key={it.id} className={`${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}${it.lentTo ? ' lent' : ''}`}>
+              {p.editId === it.id && p.editLend ? (
+                <LendEditor it={it} names={p.borrowers} onDone={to => { p.onEditId(null); if (to) p.onLend(it, to); }} />
+              ) : p.editId === it.id ? (
                 <ThingEditor it={it} categories={p.categories} onDone={patch => { p.onEditId(null); if (patch) p.onEdit(it.id, patch); }} />
               ) : (
                 <button className="thing" onClick={e => p.onThing(it.id, e.currentTarget)} aria-haspopup="menu" aria-label={`${it.name}: move, edit or throw out`}>
@@ -1001,6 +1113,7 @@ function SpotCard(p: {
                   {it.category && <em className="tag">{it.category}</em>}
                   {it.id === p.hi && <span className="found">found</span>}
                   <span className="chev" aria-hidden="true">⋯</span>
+                  {(() => { const n = p.note(it); return n && <small className="meta">{n}</small>; })()}
                 </button>
               )}
             </li>
@@ -1050,6 +1163,23 @@ function ThingEditor(p: { it: Item; categories: string[]; onDone: (patch: ItemEd
   );
 }
 
+// "Lend" in a thing's menu: who's borrowing it (the names you've lent things to before come up as you type)
+function LendEditor(p: { it: Item; names: string[]; onDone: (to: string | null) => void }) {
+  const [to, setTo] = useState('');
+  const listId = 'lend-' + p.it.id;
+  return (
+    <form className="editor" onSubmit={e => { e.preventDefault(); p.onDone(to.trim() || null); }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); p.onDone(null); } }}>
+      <p className="hint">Lend <b>{p.it.name}</b>. It stays on this spot’s list, so you know where it goes back.</p>
+      <label><span>Lent to</span><input autoFocus value={to} onChange={e => setTo(e.target.value)} list={listId} placeholder="Anna" maxLength={60} /></label>
+      <datalist id={listId}>{p.names.map(n => <option key={n} value={n} />)}</datalist>
+      <div className="row-btns">
+        <button type="button" className="link" onClick={() => p.onDone(null)}>Cancel</button>
+        <button className="pill" disabled={!to.trim()}>Lend</button>
+      </div>
+    </form>
+  );
+}
+
 // after tapping the house in "Drop a pin": name the place, and optionally the first thing in it
 // (or, from a thing's "Move to › A new pin", the thing that's moving there)
 function NewPin(p: { where: string; carry: Item | null; onSave: (name: string, first: string) => void; onCancel: () => void }) {
@@ -1084,4 +1214,28 @@ const PenIcon = () => (
 const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];
 const place = (room: string, floor: string) => (!room ? capital(floor) : !floor || room.toLowerCase() === floor ? room : `${room}, ${floor}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// "No signal, so this is your list from 10:20. ..."
+const offlineNote = (at: number) => {
+  const w = when(at), time = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const from = w.endsWith('ago') || w === 'just now' || w === 'today' ? time : w.replace(/^on /, '');
+  return `No signal, so this is your list from ${from}. Finding works; adding and moving wait for signal.`;
+};
+// "since today", "since yesterday", "since Monday", "since Nov 28"
+const since = (t: number | null | undefined) => {
+  if (!t) return '';
+  const w = when(t);
+  return w === 'yesterday' ? 'since yesterday' : w.startsWith('on ') ? 'since ' + w.slice(3) : 'since today';
+};
+// "just now", "20 min ago", "3 h ago", "today", "yesterday", "on Monday", "on Nov 28"
+const DAY = 864e5;
+function when(t: number) {
+  const now = Date.now(), s = (now - t) / 1000, midnight = new Date(now).setHours(0, 0, 0, 0);
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (t >= midnight) return s < 6 * 3600 ? `${Math.round(s / 3600)} h ago` : 'today';
+  if (t >= midnight - DAY) return 'yesterday';
+  const d = new Date(t);
+  if (t >= midnight - 6 * DAY) return 'on ' + d.toLocaleDateString('en-GB', { weekday: 'long' });
+  return 'on ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date(now).getFullYear() && { year: 'numeric' }) });
+}
 const count = (items: Item[], sid: string) => { const n = items.filter(i => i.spotId === sid).length; return n === 1 ? '1 thing' : `${n} things`; };
