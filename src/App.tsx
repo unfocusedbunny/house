@@ -58,6 +58,7 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const say = (text: string, undo?: () => void) => setToast({ text, undo });
   const [curtain, setCurtain] = useState(true);
+  const [settled, setSettled] = useState(false);   // loaded, spots in place, first frames drawn: the curtain can lift
   const [help, setHelp] = useState(false);
   const [tour, setTour] = useState(() => !seenTour());
   useEffect(() => {   // the help card closes on Escape or a tap anywhere else
@@ -147,6 +148,9 @@ export default function App() {
         setMeta(m => ({ ...m, ...Object.fromEntries(info.map(i => [i.id, i])) }));
         const missing = info.filter(i => !i.found).map(i => i.id);
         if (missing.length) console.warn('Spots not in the model yet:', missing);
+        // the curtain lifts once the page around the house has been built and drawn too (two frames later),
+        // so the opening glide has the frames to itself (Mimi, Dec 4: load everything before it opens)
+        requestAnimationFrame(() => requestAnimationFrame(() => setSettled(true)));
       })
       .catch(e => { console.error(e); setLoadError('The house could not load. Try reloading.'); });
     return () => v.dispose();
@@ -337,7 +341,12 @@ export default function App() {
 
   const v = viewRef.current;
   const spot = spotId ? spotOf.get(spotId) : undefined;
-  useEffect(() => { if (ready) { const t = setTimeout(() => setCurtain(false), 400); return () => clearTimeout(t); } }, [ready]);
+  useEffect(() => {
+    if (!settled) return;
+    viewRef.current?.startIntro();
+    const t = setTimeout(() => setCurtain(false), 400);
+    return () => clearTimeout(t);
+  }, [settled]);
   useEffect(() => { if (spotId && !spotOf.has(spotId)) close(); });   // its pin was removed (here or on the other phone)
   useEffect(() => { const id = pendingGo.current; if (id && spotOf.has(id)) { pendingGo.current = null; go(id); } });
   // a pin tapped where the "New pin" card will cover it: slide the view so you can still see it
@@ -660,7 +669,7 @@ export default function App() {
       {LAB && <Lab v={v} ready={ready} appLook={view?.look} />}
 
       {curtain && (
-        <div className={`loading${ready ? ' done' : ''}`} role="status" aria-label="Loading the house">
+        <div className={`loading${settled ? ' done' : ''}`} role="status" aria-label="Loading the house">
           <Sun size={64} className="spin" />
           <h2>Wachthaus: Finding my stuff</h2>
           {loadError ? <p>{loadError}</p> : (

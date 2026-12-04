@@ -132,7 +132,8 @@ export class HouseView {
   private hover: Spot | null = null;
   private pinIds = new Set<string>();
   private flight: { t0: number; dur: number; p0: THREE.Vector3; p1: THREE.Vector3; t0v: THREE.Vector3; t1v: THREE.Vector3;
-    orb?: { s0: THREE.Spherical; s1: THREE.Spherical } } | null = null;   // orb: swing round the target (turn / zoom buttons)
+    orb?: { s0: THREE.Spherical; s1: THREE.Spherical }; soft?: boolean } | null = null;   // orb: swing round the target (turn / zoom buttons); soft: a slow, gentle glide
+  private intro: THREE.Vector3 | null = null;   // the opening glide ends here
   private frame = 0;
   private needsRender = true;
   private shadowDirty = true;
@@ -254,6 +255,7 @@ export class HouseView {
     onProgress(1);
     this.state.ready = true;
     this.emit();
+
     // bigger, less important parts (later: the surroundings) come in quietly afterwards
     for (const p of later) {
       this.fetchWithProgress(base + p.file, () => {}).then(b => this.addPart(loader, b)).then(() => {
@@ -657,18 +659,34 @@ export class HouseView {
     this.controls.touches.ONE = mv ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
   }
 
+  // The start view, walls up and roof on: the door side from its front-left corner (north-west), with the
+  // patio and the gravel in front, like Mimi's screenshot (Dec 4). It opens a little further out and glides in
+  // in (1.5 s) as the curtain lifts, so it feels alive (not when the phone asks for less motion).
   private homeView() {
     const c = this.controls;
     c.enableDamping = false; c.update(); c.enableDamping = true;   // drop any leftover spin / slide
-    const az = THREE.MathUtils.degToRad(-135), el = THREE.MathUtils.degToRad(30);
-    // far enough that the whole house fits the width, also on a tall phone screen (a phone gets less margin
-    // round it, so the house isn't small under the big tree: review, Dec 4)
+    const az = THREE.MathUtils.degToRad(135), el = THREE.MathUtils.degToRad(30);
+    // far enough that the whole house and garden fit the width, also on a tall phone screen (a phone gets less
+    // margin round it, so the house isn't small under the big tree: review, Dec 4)
     const half = this.camera.aspect < 0.8 ? 8.6 : 12.5;
-    const r = Math.max(46, half / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect));
+    const r = Math.max(60, half / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect));
     const v = new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), -Math.cos(el) * Math.sin(az));
-    this.camera.position.copy(CENTRE).addScaledVector(v, r);
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.intro = still ? null : CENTRE.clone().addScaledVector(v, r);
+    this.camera.position.copy(CENTRE).addScaledVector(v, still ? r : r * 1.14);
     c.target.copy(CENTRE);
     c.update();
+  }
+
+  /** The opening glide in, as the curtain lifts (any drag or button stops it). The app calls this once
+   *  everything after loading is done, so nothing else competes with it for frames. */
+  startIntro() {
+    if (!this.intro || this.disposed) return;
+    const t = this.controls.target;
+    // t0 -1: the clock starts on the first frame it's drawn, so a slow first frame can't make it jump ahead
+    this.flight = { t0: -1, dur: 1500, p0: this.camera.position.clone(), p1: this.intro, t0v: t.clone(), t1v: t.clone(), soft: true };
+    this.intro = null;
+    this.kick();
   }
 
   private emit() { this.onState?.({ ...this.state }); }
@@ -915,7 +933,9 @@ export class HouseView {
     this.frame = 0;
     let busy = false;
     if (this.flight) {
-      const f = this.flight, k = Math.min(1, (now - f.t0) / f.dur), e = ease(k);
+      const f = this.flight;
+      if (f.t0 < 0) f.t0 = now;
+      const k = Math.min(1, (now - f.t0) / f.dur), e = f.soft ? (1 - Math.cos(Math.PI * k)) / 2 : ease(k);
       if (f.orb) {
         const { s0, s1 } = f.orb;
         _sph.set(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + (s1.theta - s0.theta) * e);
@@ -951,7 +971,8 @@ export class HouseView {
     this.keepOnPatch();
     if (busy && this.lastFrame) {
       const dt = now - this.lastFrame;
-      this.slow = dt > 28 && dt < 200 ? this.slow + 1 : Math.max(0, this.slow - 1);
+      // (not during the opening glide: switching sharpness mid-glide would be the very jolt we're avoiding)
+      if (!this.flight?.soft) this.slow = dt > 28 && dt < 200 ? this.slow + 1 : Math.max(0, this.slow - 1);
       if (this.slow > 24 && this.renderer.getPixelRatio() > 1.5) {
         this.renderer.setPixelRatio(1.5); this.resize(); this.slow = 0;
       }
