@@ -25,10 +25,18 @@ export async function sendLoginLink(email: string) {
     email, options: { shouldCreateUser: false, emailRedirectTo: location.origin },
   });
   if (!error) return;
-  // sign-ups are off: an email nobody invited gets the same answer as a real one, so nobody can test addresses
-  if (/signups? not allowed|not found|user/i.test(error.message)) return;
-  if (/rate limit|security purposes/i.test(error.message)) throw new Error('Too many tries: wait a few minutes, then try again.');
+  // Sign-ups are off: an email nobody invited gets the same answer as a real one, so nobody can test addresses.
+  // "Too many tries" only ever comes for a real account, so it gets that same answer too (the login box
+  // says a new link can take a minute).
+  if (/signups? not allowed|not found|user|rate limit|security purposes/i.test(error.message)) return;
   throw new Error(error.message);
+}
+
+// The code in the login email (if the email template shows it, see supabase/README.md): for when an email
+// app's link scanner has already used up the link, or the link opens in a different browser.
+export async function verifyCode(email: string, code: string) {
+  const { error } = await supa().auth.verifyOtp({ email, token: code, type: 'email' });
+  if (error) throw new Error(/expired|invalid/i.test(error.message) ? 'That code didn’t work. Check it, or ask for a new email.' : error.message);
 }
 
 // only this device logs out; the phone stays logged in when the laptop logs out
@@ -65,6 +73,7 @@ export class SupaStore implements Store {
   async start() {
     // a hiccup on the spots (pins, renames) must not stop you from seeing your things
     await Promise.all([this.refresh(), this.refreshSpots().catch(() => {})]);
+    if (this.stopped) return this;   // logged out while it was loading: don't open anything that nobody closes
     // phone and laptop keep each other up to date; every (re)connect catches up on what was missed
     this.channel = this.sb.channel('items-' + crypto.randomUUID())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, p => {
@@ -149,10 +158,14 @@ export class SupaStore implements Store {
     if (!prev) return;
     const next = { ...prev, ...local, updatedAt: Date.now() };
     this.items = sortItems(this.items.map(i => (i.id === id ? next : i))); this.emit();
-    const { error } = await this.sb.from('items').update(row).eq('id', id);   // the database stamps the time
-    if (error) {
-      if (this.items.includes(next)) { this.items = sortItems(this.items.map(i => (i === next ? prev : i))); this.emit(); }
-      throw new Error(missing(error) ? SETUP : fail + error.message);
+    // the database stamps the time; asking for the row back tells us if it was still there
+    const { data, error } = await this.sb.from('items').update(row).eq('id', id).select('id');
+    if (error || !data?.length) {
+      if (this.items.includes(next)) {
+        this.items = error ? sortItems(this.items.map(i => (i === next ? prev : i))) : this.items.filter(i => i !== next);
+        this.emit();
+      }
+      throw new Error(!error ? 'Nothing saved: it was deleted on the other phone.' : missing(error) ? SETUP : fail + error.message);
     }
   }
   async remove(id: string) {

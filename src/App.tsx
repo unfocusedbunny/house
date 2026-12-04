@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { HouseView, LEVELS, SUNS, type Level, type PinDef, type ScreenSpot, type ViewState } from './three/HouseView';
 import { SPOTS, type SpotDef } from './data/spots';
 import { CATEGORIES, DemoStore, newPinId, type CustomSpot, type Item, type ItemEdit, type Store } from './data/store';
-import { confidentSpot, rankSpots, searchItems, searchSpots, splitAdd, takeCategory } from './data/parse';
+import { confidentSpot, findItems, rankSpots, sameName, searchSpots, splitAdd, takeCategory, thingName } from './data/parse';
 import Lab from './Lab';
 import { Pie, type PieItem } from './Pie';
 
@@ -23,7 +23,11 @@ const dotsOnAtStart = () => { try { return localStorage.getItem(DOTS_KEY) !== 'o
 const NEW_PIN = 'pin-new';   // the pin you're dropping right now, before it has a name
 const wide = () => window.innerWidth >= 820;
 // how much of the screen the find card covers, so a found spot lands where you can still see it
-const cardInsets = () => (wide() ? { right: 412, bottom: 0 } : { right: 0, bottom: Math.min(window.innerHeight * 0.5, 440) });
+// (and the title + search bar along the top: on a phone they take the top ~110 px)
+const cardInsets = () => (wide() ? { right: 412, bottom: 0, top: 60 } : { right: 0, bottom: Math.min(window.innerHeight * 0.5, 440), top: 112 });
+// would the card, or the search bar at the top, hide this point on screen?
+const hiddenAt = (p: { x: number; y: number } | undefined, ins: { right: number; bottom: number; top: number }) =>
+  !!p && (p.y < ins.top || (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom));
 
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -40,6 +44,8 @@ export default function App() {
   const [customs, setCustoms] = useState<CustomSpot[]>([]);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);   // the search box has focus
+  const [moreFor, setMoreFor] = useState<string | null>(null);   // "More spots…" opened for this typed place
+  const [twinOk, setTwinOk] = useState<string | null>(null);     // "Add a second one" picked for this line
   const [spotId, setSpotId] = useState<string | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
   const [dots, setDots] = useState(dotsOnAtStart);
@@ -91,7 +97,8 @@ export default function App() {
       history.replaceState(null, '', location.pathname);
     }
     const apply = async (session: { user: { id: string; email?: string } } | null) => {
-      if (!session) { if (real.current) toDemo(); return; }
+      // the login ran out or was ended elsewhere: say so, or new things would quietly land in the demo
+      if (!session) { if (real.current) { toDemo(); say('You were logged out. Log in again to see your own list.'); } return; }
       if (real.current?.userId === session.user.id) return;   // already showing their list
       real.current?.store.stop();
       const st = new m.SupaStore();
@@ -171,6 +178,8 @@ export default function App() {
     return [...built, ...mine];
   }, [customs, meta]);
   const spotOf = useMemo(() => new Map(spots.map(s => [s.id, s])), [spots]);
+  const spotOfRef = useRef(spotOf);
+  spotOfRef.current = spotOf;   // for Undo buttons pressed a few seconds later
   const where = (id: string) => { const m = meta[id]; return !m ? '' : m.indoor ? FLOOR_NAME[m.level] : 'garden'; };
   const categories = useMemo(() => {
     const used = new Set(items.map(i => i.category).filter((c): c is string => !!c));
@@ -193,7 +202,7 @@ export default function App() {
     if (id) setQuery('');
     // only move the view when the card would cover what you tapped
     const p = id ? v.screenSpots().get(id) : undefined, ins = cardInsets();
-    const covered = !!p && (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom);
+    const covered = hiddenAt(p, ins);
     v.insets = ins;
     v.focusSpot(id, covered);
   };
@@ -209,6 +218,7 @@ export default function App() {
     const { text, category: c } = takeCategory(raw);
     const category = tag ?? c, name = capital(text);
     if (!name) { say('Type what to add first, like: winter boots → shoe rack'); return; }
+    if (!spotOf.has(sid)) { say('That spot is gone (maybe deleted on the other phone)'); return; }
     try {
       const it = await store.add(name, sid, category);
       say(`Added “${name}” to ${spotOf.get(sid)?.label ?? 'it'}`);
@@ -218,20 +228,34 @@ export default function App() {
 
   // what the box means right now: adding ("thing → place") or searching
   const tagged = takeCategory(query);   // "#clothes" can go anywhere in the line
-  const adding = splitAdd(tagged.text);
+  const adding = splitAdd(tagged.text, true);   // "scissors →" (no place yet) lists the spots to pick from
   const ranked = adding ? rankSpots(adding.place, spots, id => meta[id]?.level) : [];
-  const sure = adding ? confidentSpot(ranked) : null;
+  const sure = adding?.place ? confidentSpot(ranked) : null;
+  const sureExact = !!sure && ranked[0].score >= 0.99;   // or only after a typo ("wardobe"): then it asks "did you mean"
+  // you already have one with that name: the line moves it instead of adding a second one (unless you say so)
+  const twin = adding && twinOk !== query ? items.find(i => sameName(i.name, adding.item)) ?? null : null;
+  const like = adding && !twin && sure ? findItems(adding.item, items) : null;
+  const alike = like && !like.partly ? like.found.filter(i => i.spotId !== sure!.id).slice(0, 1) : [];
+  const putHere = (sid: string) => {
+    if (!adding) return;
+    if (!twin) { add(adding.item, sid, tagged.category); return; }
+    moveHere(twin, sid);
+    if (tagged.category && tagged.category !== twin.category) safely(store.edit(twin.id, { category: tagged.category }));
+  };
   const isAdd = !!adding;
-  const { foundItems, foundSpots, hits } = useMemo(() => {
-    const fi = !isAdd && query.trim() ? searchItems(query, items) : [];
+  // things whose spot is gone (a pin deleted on the other phone while something moved into it)
+  const lost = useMemo(() => (ready ? items.filter(i => !spotOf.has(i.spotId)) : []), [ready, items, spotOf]);
+  const openThing = (id: string) => { inputRef.current?.blur(); setSearching(false); setPie({ kind: 'thing', id, x: window.innerWidth / 2, y: window.innerHeight / 2 }); };
+  const { foundItems, partly, foundSpots, hits } = useMemo(() => {
+    const { found: fi, partly } = !isAdd && query.trim() ? findItems(query, items) : { found: [], partly: false };
     const fs = !isAdd && query.trim() ? searchSpots(query, spots) : [];
     // the spots a search points at light up; the rest fade while you type
-    return { foundItems: fi, foundSpots: fs, hits: new Set([...fi.map(i => i.spotId), ...fs.map(s => s.id)]) };
+    return { foundItems: fi, partly, foundSpots: fs, hits: new Set([...fi.map(i => i.spotId), ...fs.map(s => s.id)]) };
   }, [isAdd, query, items, spots]);
 
   const onEnter = () => {
-    if (adding && sure) add(adding.item, sure.id, tagged.category);
-    else if (!adding && foundItems[0]) go(foundItems[0].spotId, foundItems[0].id);
+    if (adding && sure) putHere(sure.id);
+    else if (!adding && foundItems[0] && !partly) go(foundItems[0].spotId, foundItems[0].id);
     else if (!adding && foundSpots[0]) go(foundSpots[0].id);
   };
 
@@ -322,7 +346,7 @@ export default function App() {
     const v = viewRef.current;
     if (!v || !placedAt) return;
     const p = v.screenSpots().get(NEW_PIN), ins = cardInsets();
-    const covered = !!p && (wide() ? p.x > window.innerWidth - ins.right : p.y > window.innerHeight - ins.bottom);
+    const covered = hiddenAt(p, ins);
     if (covered) { v.insets = ins; v.focusSpot(NEW_PIN, true); }
   }, [placedAt]);
 
@@ -343,11 +367,14 @@ export default function App() {
   const label = (sid: string) => spotOf.get(sid)?.label ?? 'there';
   const moveThing = (it: Item, to: string) => {
     const from = it.spotId;
+    if (!spotOf.has(to)) { say('That spot is gone (maybe deleted on the other phone)'); return; }
     store.move(it.id, to).then(() => {
-      say(`Moved “${it.name}” to ${label(to)}`, () => { safely(store.move(it.id, from)); setToast(null); });
+      say(`Moved “${it.name}” to ${label(to)}`, () => { setToast(null); if (spotOfRef.current.has(from)) safely(store.move(it.id, from)); else say('Its old spot is gone'); });
       go(to, it.id);
     }, e => say(String(e.message || e)));
   };
+  // "boots → hall cupboard" when you already have boots: they move (or, if they're there already, it shows them)
+  const moveHere = (it: Item, to: string) => { if (it.spotId === to) go(to, it.id); else moveThing(it, to); };
   const throwOut = (it: Item, done: string) => {
     if (editId === it.id) setEditId(null);
     safely(store.remove(it.id).then(() => say(`${done} “${it.name}”`, () => { safely(store.add(it.name, it.spotId, it.category)); setToast(null); })));
@@ -475,6 +502,8 @@ export default function App() {
             <li><HouseIcon level={0} />Floors: up and down</li>
             <li><Sun size={22} />The dial turns and zooms</li>
             <li><MoreIcon />Move, garden and the sun</li>
+            <li><PinIcon />Dots: where things are stored</li>
+            <li><PinPlusIcon />Drop a pin anywhere else</li>
           </ul>
           <button className="pill" onClick={endTour}>Got it</button>
         </section>
@@ -502,7 +531,7 @@ export default function App() {
               ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
               onFocus={() => { clearTimeout(blurT.current); setSearching(true); }} onBlur={leaveSearch}
               onKeyDown={e => { if (e.key === 'Escape') { if (query) setQuery(''); else inputRef.current?.blur(); } }}
-              placeholder="Find, or add: boots → shoe rack" aria-label="Find something, or add it with thing → place"
+              placeholder={wide() ? 'Find, or add: boots → shoe rack' : 'Find, or add something'} aria-label="Find something, or add it with thing → place"
               autoComplete="off" enterKeyHint="go" spellCheck={false}
             />
             {query && <button type="button" className="clear" aria-label="Clear" onClick={() => setQuery('')}>×</button>}
@@ -518,32 +547,70 @@ export default function App() {
                     ))}
                   </div>
                   <p className="hint">Or type what you’re looking for. To add something: <b>boots → shoe rack</b>.</p>
-                </>
-              ) : adding ? (
-                <>
-                  <p className="lead">Add <b>{capital(takeCategory(adding.item).text)}</b> to…</p>
-                  {sure && (
-                    <button className="row main" onClick={() => add(adding.item, sure.id)}>
-                      <span>{sure.label}</span><small>{place(sure.room, where(sure.id))}</small><kbd>Enter</kbd>
-                    </button>
+                  {lost.length > 0 && (
+                    <>
+                      <p className="lead">Lost things</p>
+                      {lost.map(it => (
+                        <button key={it.id} className="row" onClick={() => openThing(it.id)}>
+                          <span>{it.name}</span><small>Its spot is gone. Tap to move it</small>
+                        </button>
+                      ))}
+                    </>
                   )}
-                  {!sure && <p className="hint">No spot called “{adding.place}” yet. Pick one:</p>}
-                  <div className="chips">
-                    {ranked.filter(r => r.spot !== sure).slice(0, sure ? 4 : 99).map(r => (
-                      <button key={r.spot.id} className="chip" onClick={() => add(adding.item, r.spot.id, tagged.category)}>
-                        {r.spot.label} <small>{capital(where(r.spot.id))}</small>
-                      </button>
-                    ))}
-                  </div>
                 </>
-              ) : (
+              ) : adding ? (() => {
+                const others = ranked.filter(r => r.spot !== sure);
+                const matches = others.filter(r => r.score > 0);
+                // a short list of the likely ones first; everything only when nothing fits or you ask for it
+                const all = !adding.place || moreFor === adding.place || (!sure && !matches.length);
+                const chips = all ? others : matches.slice(0, sure ? 4 : 5);
+                const tw = twin && spotOf.get(twin.spotId);
+                return (
+                  <>
+                    {twin
+                      ? <p className="lead">You already have <b>{twin.name}</b>{tw ? <>, in {tw.label}</> : null}. Move it to…</p>
+                      : <p className="lead">Add <b>{capital(adding.item)}</b> to…</p>}
+                    {sure && !sureExact && <p className="hint">No spot called “{adding.place}”. Did you mean:</p>}
+                    {sure && (
+                      <button className="row main" onClick={() => putHere(sure.id)}>
+                        <span>{twin?.spotId === sure.id ? `It’s in ${sure.label} already` : sure.label}</span><small>{place(sure.room, where(sure.id))}</small><kbd>Enter</kbd>
+                      </button>
+                    )}
+                    {!sure && adding.place && <p className="hint">{matches.length ? 'Which one?' : <>No spot called “{adding.place}” yet. Pick one:</>}</p>}
+                    <div className="chips">
+                      {chips.map(r => (
+                        <button key={r.spot.id} className="chip" onClick={() => putHere(r.spot.id)}>
+                          {r.spot.label} <small>{capital(where(r.spot.id))}</small>
+                        </button>
+                      ))}
+                      {!all && others.length > chips.length && <button className="chip more" onClick={() => setMoreFor(adding.place)}>More spots…</button>}
+                    </div>
+                    {twin && <p className="hint"><button className="link" onClick={() => setTwinOk(query)}>Add a second one instead</button></p>}
+                    {alike.map(it => (
+                      <p key={it.id} className="hint"><button className="link" onClick={() => moveHere(it, sure!.id)}>Or move your {it.name} there</button> (now in {spotOf.get(it.spotId)?.label ?? 'no spot'})</p>
+                    ))}
+                  </>
+                );
+              })() : (
                 <>
+                  {(!foundItems.length || partly) && !foundSpots.length && (() => {
+                    const name = capital(thingName(query));
+                    return (
+                      <>
+                        <p className="hint">Nothing called “{name}” yet.</p>
+                        <button className="row" onClick={() => { setQuery(name + ' → '); inputRef.current?.focus(); }}>
+                          <span>Add “{name}”</span><small>Then pick where it goes</small>
+                        </button>
+                        {partly && <p className="hint">Partly matching:</p>}
+                      </>
+                    );
+                  })()}
                   {foundItems.map(it => {
                     const s = spotOf.get(it.spotId);
                     return (
-                      <button key={it.id} className="row" onClick={() => go(it.spotId, it.id)}>
+                      <button key={it.id} className="row" onClick={() => (s ? go(it.spotId, it.id) : openThing(it.id))}>
                         <span>{it.name}{it.category && <em className="tag">{it.category}</em>}</span>
-                        <small>{s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Somewhere'}</small>
+                        <small>{s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Lost: its spot is gone. Tap to move it'}</small>
                       </button>
                     );
                   })}
@@ -552,9 +619,6 @@ export default function App() {
                       <span>{s.label}</span><small>{place(s.room, where(s.id))}, {count(items, s.id)}</small>
                     </button>
                   ))}
-                  {!foundItems.length && !foundSpots.length && (
-                    <p className="hint">Nothing called “{query.trim()}” yet. To add it, type <b>{query.trim()} → place</b>.</p>
-                  )}
                 </>
               )}
             </div>
@@ -745,21 +809,40 @@ function Wheel({ view, v, onUse }: { view: ViewState; v: HouseView | null; onUse
   );
 }
 
+// Login emails can carry a code to type in as well (see supabase/README.md). Off until the email template has the
+// code in it: Supabase only lets you change the template with your own email sender (Mimi, Dec 4).
+const CODE_IN_EMAIL = false;
+
 function Login(p: { onClose: () => void; onSent: () => void }) {
   const [mail, setMail] = useState('');
-  const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'checking'>('idle');
   const [err, setErr] = useState('');
+  const [code, setCode] = useState('');
   const send = async () => {
     setState('sending'); setErr('');
     try { const m = await loadSupa(); await m.sendLoginLink(mail.trim()); setState('sent'); p.onSent(); }
     catch (e) { setErr(String((e as Error).message || e)); setState('idle'); }
   };
+  // the code from the email works too (an email app that checks links can use the link up before you tap it)
+  const check = async () => {
+    setState('checking'); setErr('');
+    try { const m = await loadSupa(); await m.verifyCode(mail.trim(), code.replace(/\D/g, '')); }   // logged in: the page takes it from here
+    catch (e) { setErr(String((e as Error).message || e)); setState('sent'); }
+  };
   return (
     <div className="scrim" onClick={e => { if (e.target === e.currentTarget) p.onClose(); }}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
         <div className="head"><h2 id="login-title">Log in</h2><button className="x" aria-label="Close" onClick={p.onClose}>×</button></div>
-        {state === 'sent' ? (
-          <p>If <b>{mail}</b> is invited, a login link is on its way. Open it on this device; this page logs in by itself.</p>
+        {state === 'sent' || state === 'checking' ? (
+          <form onSubmit={e => { e.preventDefault(); if (code.replace(/\D/g, '').length >= 6) check(); }}>
+            <p>If <b>{mail}</b> is invited, a login link is on its way. Open it on this device; this page logs in by itself. (Asked a few times? A new one can take a minute.)</p>
+            {CODE_IN_EMAIL && <>
+              <p className="hint">Or type the code from the email:</p>
+              <input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" aria-label="Code from the email" maxLength={12} />
+              {err && <p className="err" role="alert">{err}</p>}
+              <button className="pill" disabled={state === 'checking' || code.replace(/\D/g, '').length < 6}>{state === 'checking' ? 'Checking…' : 'Log in'}</button>
+            </>}
+          </form>
         ) : (
           <form onSubmit={e => { e.preventDefault(); if (mail.includes('@')) send(); }}>
             <p className="hint">For people who live here. We email you a link, no password.</p>
