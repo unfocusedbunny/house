@@ -139,6 +139,10 @@ svg { flex: none; }
 .pop:focus { outline: none; }
 .pop p { margin: 0 0 10px; }
 .pop .about { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--sep); }
+.pop .made { margin: 0; color: var(--l2); font-size: 13px; }
+.pop .made div + div { margin-top: 6px; }
+.pop .made dt { display: inline; margin-right: 5px; color: var(--l1); font-weight: 600; }
+.pop .made dd { display: inline; margin: 0; }
 .pop .keys, .pop .touch, .pop .how { color: var(--l2); font-size: 13px; }
 .pop .how b { color: var(--l1); font-weight: 600; }
 .pop .pill { margin-top: 4px; }

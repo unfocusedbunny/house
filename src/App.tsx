@@ -870,7 +870,15 @@ export default function App() {
       {est.loading && <p className="estate-load" role="status">{est.label}</p>}
       {help && (
         <section className="pop helpcard glass" id="helpcard" aria-label="Help" tabIndex={-1}>
-          <p className="about">A 3D map of our house, so I can find my stuff. Built so far: the house, furniture, finding my stuff and doors that open. Made in Blender (Python scripts) + React and three.js, on Vercel and Supabase. Designed by me, coded by Claude.</p>
+          <div className="about">
+            <p>A 3D map of our house, so I can find my stuff. Designed and tested by me, coded by Claude, reviewed by me and other Claude models.</p>
+            <dl className="made">
+              <div><dt>Model</dt><dd>Built in Blender by Python scripts, not by hand, from the floor plans and our photos. 53 doors and drawers open.</dd></div>
+              <div><dt>App</dt><dd>React and three.js, drawn live in the browser, tuned on my iPhone. Works offline.</dd></div>
+              <div><dt>Mic</dt><dd>Claude Opus 5.5 works out whole sentences, down to the drawer, and asks before saving.</dd></div>
+              <div><dt>Private</dt><dd>Supabase login. Database rules lock our real list; visitors see made-up things.</dd></div>
+            </dl>
+          </div>
           <p className="keys">Drag to spin and tilt, Shift + drag to slide, scroll to zoom. Keys: arrows/WASD move, &lt; &gt; turn, + − zoom, Page Up/Down floors, Home/End walls (Mac: fn + arrows), M drag slides, / search.</p>
           <p className="touch">One finger turns the house, two fingers slide it or pinch to zoom. Tap the little house's arrows, or swipe it up or down, to change floors.</p>
           <p className="how">Add things in one line: <b>winter boots → shoe rack</b>. Add <b>#clothes</b> to file it under a category.</p>
