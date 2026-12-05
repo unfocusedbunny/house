@@ -871,10 +871,11 @@ export default function App() {
       {help && (
         <section className="pop helpcard glass" id="helpcard" aria-label="Help" tabIndex={-1}>
           <div className="about">
-            <p>A 3D map of our house, so I can find my stuff. Designed and tested by me, coded by Claude, reviewed by other Claude models.</p>
+            <p>A 3D map of our house, so I can find my stuff. Designed and tested by me, coded by Claude, reviewed by me and other Claude models.</p>
             <dl className="made">
               <div><dt>Model</dt><dd>Built in Blender by Python scripts, not by hand, from the floor plans and our photos. 53 doors and drawers open.</dd></div>
               <div><dt>App</dt><dd>React and three.js, drawn live in the browser, tuned on my iPhone. Works offline.</dd></div>
+              <div><dt>Mic</dt><dd>Claude Opus 5.5 works out whole sentences, down to the drawer, and asks before saving.</dd></div>
               <div><dt>Private</dt><dd>Supabase login. Database rules lock our real list; visitors see made-up things.</dd></div>
             </dl>
           </div>
