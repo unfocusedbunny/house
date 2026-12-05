@@ -114,6 +114,8 @@ export class SupaStore implements Store {
   private hideCol = false;   // the "hidden" column exists (04_hidden_dots.sql was run)
   private cols = 0;   // which COLS the database has (0: all of them)
   get details() { return this.cols === 0; }
+  // can the database keep "exactly where"? (maybe 06 was run since the app opened: look again before saying no)
+  private async canDetail() { if (!this.details) await this.refresh().catch(() => {}); return this.details; }
   private stopped = false;
   private sb = supa();
   constructor(userId: string, email: string) { this.userId = userId; this.email = email; }
@@ -216,7 +218,7 @@ export class SupaStore implements Store {
   // (where exactly is left out until 06_exact_place.sql is run: the app says so)
   async add(name: string, spotId: string, category: string | null = null, detail: string | null = null) {
     this.online();
-    if (!this.details) detail = null;
+    if (detail && !(await this.canDetail())) detail = null;
     const it: Item = { id: crypto.randomUUID(), name, spotId, category, detail, updatedAt: Date.now(), movedAt: Date.now(), movedBy: this.userId, movedFrom: null };
     this.items = [it, ...this.items]; this.pending.set(it.id, it); this.emit();   // show it at once, save behind the scenes
     const row: Record<string, unknown> = { id: it.id, name, spot_id: spotId };
@@ -235,7 +237,7 @@ export class SupaStore implements Store {
     const local: Partial<Item> = moving ? { spotId, movedAt: Date.now(), movedBy: this.userId, movedFrom: from } : { spotId };
     const row: Record<string, unknown> = { spot_id: spotId };
     // a new spot: the old "exactly where" doesn't fit any more
-    if (this.details && (detail !== undefined || moving)) local.detail = row.detail = detail ?? null;
+    if ((detail !== undefined || moving) && (detail ? await this.canDetail() : this.details)) local.detail = row.detail = detail ?? null;
     await this.update(id, local, row, 'Could not move it: ');
   }
   async edit(id: string, patch: ItemEdit) {
@@ -244,8 +246,7 @@ export class SupaStore implements Store {
     if (patch.name !== undefined) row.name = patch.name;
     if (patch.category !== undefined) row.category = patch.category;
     if (patch.detail !== undefined) {
-      if (!this.details) await this.refresh().catch(() => {});   // maybe 06 was run since the app opened
-      if (!this.details) throw new Error(SETUP_06);
+      if (!(await this.canDetail())) throw new Error(SETUP_06);
       row.detail = patch.detail;
     }
     await this.update(id, patch, row, 'Could not change it: ');

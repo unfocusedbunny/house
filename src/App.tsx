@@ -369,13 +369,15 @@ export default function App() {
     if (!spotOf.has(sid)) { say('That spot is gone (maybe deleted on the other phone)'); return; }
     setDictating(null);
     const exact = detail || null;
+    // it's there already (unless you said a new "exactly where" for it, and the database can keep that)
+    const already = (it: Item) => it.spotId === sid && (!exact || exact === it.detail || !store.details);
+    const there = lines.filter(l => l.move && already(l.move)).length;
     const added: Item[] = [], moved: { it: Item; from: string }[] = [];
-    let err = '', there = 0;
+    let err = '';
     for (const l of lines) {
       try {
         if (l.move) {
-          // it's there already (unless you said a new "exactly where" for it)
-          if (l.move.spotId === sid && (!exact || exact === l.move.detail)) { there++; continue; }
+          if (already(l.move)) continue;
           await store.move(l.move.id, sid, exact);
           moved.push({ it: l.move, from: l.move.spotId });
         } else {
@@ -551,7 +553,7 @@ export default function App() {
     const from = it.spotId;
     if (!spotOf.has(to)) { say('That spot is gone (maybe deleted on the other phone)'); return; }
     store.move(it.id, to).then(() => {
-      say(`Moved “${it.name}” to ${label(to)}`, () => { setToast(null); if (spotOfRef.current.has(from)) safely(store.move(it.id, from)); else say('Its old spot is gone'); });
+      say(`Moved “${it.name}” to ${label(to)}`, () => { setToast(null); if (spotOfRef.current.has(from)) safely(store.move(it.id, from, it.detail ?? null)); else say('Its old spot is gone'); });
       go(to, it.id);
     }, e => say(String(e.message || e)));
   };
@@ -559,7 +561,7 @@ export default function App() {
   const moveHere = (it: Item, to: string) => { if (it.spotId === to) go(to, it.id); else moveThing(it, to); };
   const throwOut = (it: Item, done: string) => {
     if (editId === it.id) setEditId(null);
-    safely(store.remove(it.id).then(() => say(`${done} “${it.name}”`, () => { safely(store.add(it.name, it.spotId, it.category)); setToast(null); })));
+    safely(store.remove(it.id).then(() => say(`${done} “${it.name}”`, () => { safely(store.add(it.name, it.spotId, it.category, it.detail ?? null)); setToast(null); })));
   };
   // a pin goes with what's in it: moved somewhere else first, or deleted too (Undo brings it all back)
   const removePin = async (pid: string, to: string | null) => {
@@ -574,7 +576,7 @@ export default function App() {
     const what = !things.length ? '' : to ? `, ${things.length === 1 ? 'its thing' : 'its things'} went to ${label(to)}` : things.length === 1 ? ' and the thing in it' : ` and the ${things.length} things in it`;
     say(`Deleted the pin “${keep.name}”${what}`, () => {
       setToast(null);
-      safely(store.saveSpot(keep).then(() => Promise.all(things.map(t => (to ? store.move(t.id, pid) : store.add(t.name, pid, t.category))))));
+      safely(store.saveSpot(keep).then(() => Promise.all(things.map(t => (to ? store.move(t.id, pid, t.detail ?? null) : store.add(t.name, pid, t.category, t.detail ?? null))))));
     });
   };
   // a built-in spot's dot can be hidden (it still shows when it's open or a search finds it)

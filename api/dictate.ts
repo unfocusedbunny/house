@@ -86,14 +86,15 @@ export default {
     try { const b: unknown = await req.json(); body = b && typeof b === 'object' ? b : {}; } catch { return json({ error: 'bad-request' }, 400); }
     const said = text(body.said, 600);
     const spots = (Array.isArray(body.spots) ? body.spots : [])
-      .filter((s): s is SpotIn => !!s && typeof s === 'object' && typeof (s as SpotIn).id === 'string' && typeof (s as SpotIn).name === 'string')
+      .filter((s): s is SpotIn => !!s && typeof s === 'object' && /^[\w-]{1,80}$/.test(String((s as SpotIn).id)) && typeof (s as SpotIn).name === 'string')
       .slice(0, 150)
-      .map(s => ({ ...s, id: s.id.slice(0, 80), name: text(s.name, 60) }));
+      .map(s => ({ ...s, name: text(s.name, 60) }));
     if (!said || !spots.length) return json({ error: 'bad-request' }, 400);
 
     try { if (!(await member(token))) return json({ error: 'login' }, 401); } catch { return json({ error: 'login-check' }, 502); }
 
-    const client = new Anthropic({ timeout: 15_000, maxRetries: 1 });
+    // (the app stops waiting after 12 s, so this gives up just before: no paying for answers nobody sees)
+    const client = new Anthropic({ timeout: 11_000, maxRetries: 0 });
     try {
       const res = await client.beta.messages.create({
         model: MODEL,
@@ -106,7 +107,8 @@ export default {
         messages: [{ role: 'user', content: `<spots>\n${spotLines(spots)}\n</spots>\n\n<said>${said}</said>` }],
       });
       if (res.stop_reason === 'refusal' || res.stop_reason === 'max_tokens') return json({ error: res.stop_reason }, 502);
-      const out = res.content.find(b => b.type === 'text');
+      // the last text: if a safety check turned the sentence down halfway, the fallback model's answer comes after
+      const out = res.content.findLast(b => b.type === 'text');
       const heard = out && out.type === 'text' ? tidy(JSON.parse(out.text), new Set(spots.map(s => s.id))) : null;
       if (!heard) return json({ error: 'empty' }, 502);
       return json(heard);
@@ -117,7 +119,7 @@ export default {
           : e instanceof Anthropic.APIConnectionTimeoutError ? 'slow'
             : e instanceof Anthropic.APIError ? `api-${e.status ?? '?'}`
               : e instanceof SyntaxError ? 'bad-json' : 'other';
-      console.error('dictate:', kind);
+      console.error('dictate:', kind, e instanceof Anthropic.APIError ? `request ${e.requestID ?? '?'}` : '');
       return json({ error: kind }, 502);
     }
   },
