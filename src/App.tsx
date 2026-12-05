@@ -156,14 +156,27 @@ export default function App() {
       real.current?.store.stop();
       const st = new m.SupaStore(session.user.id, session.user.email ?? 'you');
       real.current = { store: st, userId: session.user.id };
-      // with the saved copy showing, a barely-there signal shouldn't keep it waiting: after 10 s it counts as no signal
-      const slow = showingSaved(session.user.id) ? new Promise<never>((_, no) => setTimeout(() => no(new Error('slow')), 10000)) : null;
-      try { await (slow ? Promise.race([st.start(), slow]) : st.start()); } catch (e) {
-        if (real.current?.store === st) real.current = null;   // so the next try starts fresh
+      // a barely-there signal shouldn't keep you waiting: after 10 s (with the saved copy showing; 20 s the first time
+      // on this device) it counts as no signal
+      const wait = showingSaved(session.user.id) ? 10000 : 20000;
+      const slow = new Promise<never>((_, no) => setTimeout(() => no(new Error('it took too long')), wait));
+      try { await Promise.race([st.start(), slow]); } catch (e) {
+        const mine = real.current?.store === st;
+        if (mine) real.current = null;   // so the next try starts fresh
         st.stop();
+        if (!mine) return;   // logged out (or replaced) meanwhile: leave the screen as that left it
         const sv = showingSaved(session.user.id);
         if (sv) { keepSaved(sv); return; }   // no signal (or the database didn't answer): the saved copy stays
-        throw e;
+        // Nothing saved on this device yet (the first login here): never fall back to the sample house, where
+        // things you add would quietly get lost (code review, Dec 5). An empty list that waits for signal shows
+        // instead, with the Offline chip, and the live one is tried again every half minute.
+        const none = new SavedStore({ userId: session.user.id, email: session.user.email ?? 'you', at: 0, items: [], spots: [], people: [] });
+        setEmail(session.user.email ?? 'you'); setStore(none); setLoginOpen(false); closeAll();
+        keepSaved(none);
+        // not the signal but something else (the database answered with an error): say what; it's still tried again
+        const why = String((e as Error).message || e);
+        if (navigator.onLine && !/fetch|network|load failed|too long/i.test(why)) say(`Your list didn’t load yet (${why}). Trying again every half minute.`);
+        return;
       }
       if (real.current?.store !== st) return;   // replaced while loading
       const same = !!showingSaved(session.user.id);   // the saved copy of the same list: leave open what's open
@@ -517,11 +530,26 @@ export default function App() {
   useEffect(() => {
     if (!settled) return;
     viewRef.current?.startIntro();
-    // the offline copy (scripts/sw.js), set up a few seconds after the house is in, so it never competes with it
-    if (import.meta.env.PROD && 'serviceWorker' in navigator) setTimeout(() => navigator.serviceWorker.register('/sw.js').catch(() => {}), 3000);
     const t = setTimeout(() => setCurtain(false), 400);
     return () => clearTimeout(t);
   }, [settled]);
+  // The offline copy (scripts/sw.js) is only for the two of us (finding with no signal), so it's set up once someone
+  // is logged in, a few seconds after the house is in. Visitors to the demo don't download the login code and the
+  // estate for nothing, and a copy left from before (or after logging out) is taken away (code review, Dec 5).
+  useEffect(() => {
+    if (!settled || !import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+    const sw = navigator.serviceWorker;
+    if (!email) {
+      if (hasSession()) return;   // still logging in: wait for that
+      const t = setTimeout(() => {
+        sw.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
+        caches.keys().then(ks => ks.filter(k => k.startsWith('ow-')).forEach(k => caches.delete(k))).catch(() => {});
+      }, 3000);
+      return () => clearTimeout(t);
+    }
+    const t = setTimeout(() => sw.register('/sw.js').catch(() => {}), 3000);
+    return () => clearTimeout(t);
+  }, [settled, email]);
   useEffect(() => { if (spotId && !spotOf.has(spotId)) close(); });   // its pin was removed (here or on the other phone)
   useEffect(() => { const id = pendingGo.current; if (id && spotOf.has(id)) { pendingGo.current = null; go(id); } });
   // a pin tapped where the "New pin" card will cover it: slide the view so you can still see it
@@ -561,7 +589,7 @@ export default function App() {
   const moveHere = (it: Item, to: string) => { if (it.spotId === to) go(to, it.id); else moveThing(it, to); };
   const throwOut = (it: Item, done: string) => {
     if (editId === it.id) setEditId(null);
-    safely(store.remove(it.id).then(() => say(`${done} “${it.name}”`, () => { safely(store.add(it.name, it.spotId, it.category, it.detail ?? null)); setToast(null); })));
+    safely(store.remove(it.id).then(() => say(`${done} “${it.name}”`, () => { safely(store.restore(it)); setToast(null); })));
   };
   // a pin goes with what's in it: moved somewhere else first, or deleted too (Undo brings it all back)
   const removePin = async (pid: string, to: string | null) => {
@@ -576,7 +604,7 @@ export default function App() {
     const what = !things.length ? '' : to ? `, ${things.length === 1 ? 'its thing' : 'its things'} went to ${label(to)}` : things.length === 1 ? ' and the thing in it' : ` and the ${things.length} things in it`;
     say(`Deleted the pin “${keep.name}”${what}`, () => {
       setToast(null);
-      safely(store.saveSpot(keep).then(() => Promise.all(things.map(t => (to ? store.move(t.id, pid, t.detail ?? null) : store.add(t.name, pid, t.category, t.detail ?? null))))));
+      safely(store.saveSpot(keep).then(() => Promise.all(things.map(t => (to ? store.move(t.id, pid, t.detail ?? null) : store.restore(t))))));
     });
   };
   // a built-in spot's dot can be hidden (it still shows when it's open or a search finds it)
@@ -1132,6 +1160,7 @@ function Markers(p: { v: HouseView; list: { id: string; label: string; mine: boo
     const off = () => { document.removeEventListener('animationend', settle); if (redrawTether === draw) redrawTether = null; };
     if (!p.dots && !p.sel && !p.hits?.size) return off;
     v.onFrame = draw;
+    v.recheckDots();   // (while nothing was showing, the view may have changed: walls cut, house turned)
     return () => { if (v.onFrame === draw) v.onFrame = undefined; off(); };
   }, [v, p.list, p.sel, p.hits, p.dots]);
   const selFloor = p.list.find(m => m.id === p.sel)?.floor ?? 'ground';
@@ -1404,8 +1433,9 @@ function NewPin(p: { where: string; floor: FloorKey; carry: Item | null; onSave:
 const FLOOR_NAME = ['ground floor', 'upstairs', 'attic'];
 const place = (room: string, floor: string) => (!room ? capital(floor) : !floor || room.toLowerCase() === floor ? room : `${room}, ${floor}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-// "No signal, so this is your list from 10:20. ..."
+// "No signal, so this is your list from 10:20. ..." (at 0: it never loaded on this device yet)
 const offlineNote = (at: number) => {
+  if (!at) return 'Your list didn’t load yet (no signal?). Trying again; adding waits until it’s in.';
   const w = when(at), time = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const from = w.endsWith('ago') || w === 'just now' || w === 'today' ? time : w.replace(/^on /, '');
   return `No signal, so this is your list from ${from}. Finding works; adding and moving wait for signal.`;

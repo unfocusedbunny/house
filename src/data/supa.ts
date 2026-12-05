@@ -113,7 +113,8 @@ export class SupaStore implements Store {
   private pending = new Map<string, Item>();   // added here, not saved yet
   private hideCol = false;   // the "hidden" column exists (04_hidden_dots.sql was run)
   private cols = 0;   // which COLS the database has (0: all of them)
-  get details() { return this.cols === 0; }
+  get details() { return this.cols === 0; }   // 06_exact_place.sql
+  private get lending() { return this.cols <= 1; }   // 05_moved_and_lent.sql
   // can the database keep "exactly where"? (maybe 06 was run since the app opened: look again before saying no)
   private async canDetail() { if (!this.details) await this.refresh().catch(() => {}); return this.details; }
   private stopped = false;
@@ -253,8 +254,8 @@ export class SupaStore implements Store {
   }
   async lend(id: string, to: string | null) {
     this.online();
-    if (this.cols) await this.refresh().catch(() => {});   // maybe 05 was run since the app opened
-    if (this.cols) throw new Error(SETUP_05);
+    if (!this.lending) await this.refresh().catch(() => {});   // maybe 05 was run since the app opened
+    if (!this.lending) throw new Error(SETUP_05);
     await this.update(id, { lentTo: to, lentAt: to ? Date.now() : null }, { lent_to: to }, 'Could not save it: ');
   }
   // If saving fails, only that one thing goes back, and only if nothing newer replaced it meanwhile.
@@ -272,6 +273,24 @@ export class SupaStore implements Store {
       }
       throw new Error(!error ? 'Nothing saved: it was deleted on the other phone.' : missing(error) ? SETUP : fail + error.message);
     }
+  }
+  // Undo of a delete: the same thing again, under its own id, still lent out if it was. (The database stamps it as
+  // put there just now: when it was put there and since when it's lent start again.)
+  async restore(it: Item) {
+    this.online();
+    const back: Item = { ...it, updatedAt: Date.now(), detail: this.details ? it.detail ?? null : null };
+    this.items = sortItems([back, ...this.items.filter(i => i.id !== it.id)]); this.pending.set(it.id, back); this.emit();
+    const row: Record<string, unknown> = { id: it.id, name: it.name, spot_id: it.spotId };
+    if (it.category) row.category = it.category;
+    if (it.lentTo && this.lending) row.lent_to = it.lentTo;   // (lending needs 05_moved_and_lent.sql)
+    if (it.detail && this.details) row.detail = it.detail;   // (and the exact place 06_exact_place.sql)
+    const { error } = await this.sb.from('items').insert(row);
+    this.pending.delete(it.id);
+    if (error) {
+      if (this.items.includes(back)) { this.items = this.items.filter(i => i !== back); this.emit(); }
+      throw new Error(missing(error) ? SETUP : 'Could not bring it back: ' + error.message);
+    }
+    this.save();   // (now it's in the database, it goes in the copy for no signal too)
   }
   async remove(id: string) {
     this.online();
