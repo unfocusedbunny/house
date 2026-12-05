@@ -19,6 +19,7 @@ export const OFFLINE = 'No signal: finding works, but adding and moving wait unt
 
 export class SavedStore implements Store {
   readonly kind = 'saved' as const;
+  readonly details = false;
   readonly saved: Saved;
   private names: Map<string, string>;
   constructor(saved: Saved) { this.saved = saved; this.names = new Map(saved.people); }

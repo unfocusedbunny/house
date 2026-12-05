@@ -9,6 +9,7 @@ import { Pie, type PieItem } from './Pie';
 import { canDictate, DictateCard, Listener, type Saved } from './Dictate';
 import { FLOOR_KEYS, Ico, LittleHouse, Sun, ViewBar, WALL_ICON, type FloorKey } from './Controls';
 import { pictureFor } from './data/emoji';
+import { askClaude } from './data/ai';
 
 const MODEL = '/model/manifest.json';
 // line style lab for the outline experiments: add ?lab to the link (always on in branch previews)
@@ -371,20 +372,30 @@ export default function App() {
   const micBtn = micOk && !dictating;   // one go at a time
   // the listening starts right here in the tap (an iPhone only lets a page listen straight after a tap)
   const startDictate = () => { const l = new Listener(); close(); setQuery(''); inputRef.current?.blur(); setSearching(false); setDictating(l); };
-  const saveHeard = async (lines: Saved[], sid: string) => {
+  // Claude works out the sentence (logged in only: the key is ours, on the server); the demo gets the word rules
+  const understand = useCallback(async (said: string) => {
+    const token = await (await loadSupa()).accessToken().catch(() => null);
+    const floor = (s: SpotDef) => { const m = meta[s.id]; return !m ? '' : m.indoor ? FLOOR_NAME[m.level] : 'garden'; };
+    return token ? askClaude(said, spots, floor, token) : null;
+  }, [spots, meta]);
+  const saveHeard = async (lines: Saved[], sid: string, detail: string) => {
     if (!spotOf.has(sid)) { say('That spot is gone (maybe deleted on the other phone)'); return; }
     setDictating(null);
+    const exact = detail || null;
+    // it's there already (unless you said a new "exactly where" for it, and the database can keep that)
+    const already = (it: Item) => it.spotId === sid && (!exact || exact === it.detail || !store.details);
+    const there = lines.filter(l => l.move && already(l.move)).length;
     const added: Item[] = [], moved: { it: Item; from: string }[] = [];
     let err = '';
     for (const l of lines) {
       try {
         if (l.move) {
-          if (l.move.spotId === sid) continue;   // it's there already
-          await store.move(l.move.id, sid);
+          if (already(l.move)) continue;
+          await store.move(l.move.id, sid, exact);
           moved.push({ it: l.move, from: l.move.spotId });
         } else {
           const { text, category } = takeCategory(l.name);
-          if (text) added.push(await store.add(capital(text), sid, category));
+          if (text) added.push(await store.add(capital(text), sid, category, exact));
         }
       } catch (e) { err = String((e as Error).message || e); break; }
     }
@@ -393,11 +404,13 @@ export default function App() {
     const verb = !moved.length ? 'Added' : !added.length ? 'Moved' : 'Put';
     const undo = () => {
       setToast(null);
-      safely(Promise.all([...added.map(i => store.remove(i.id)), ...moved.filter(m => spotOfRef.current.has(m.from)).map(m => store.move(m.it.id, m.from))]));
+      safely(Promise.all([...added.map(i => store.remove(i.id)), ...moved.filter(m => spotOfRef.current.has(m.from)).map(m => store.move(m.it.id, m.from, m.it.detail ?? null))]));
     };
-    const left = lines.length - lines.filter(l => l.move?.spotId === sid).length - names.length;   // not saved
+    const left = lines.length - there - names.length;   // not saved
+    // the exact place needs 06_exact_place.sql: everything else is saved, and it says what's missing
+    const noExact = exact && !store.details && names.length ? ' (not exactly where yet: that needs 06_exact_place.sql run in Supabase)' : '';
     if (err) say(names.length ? `${verb} ${what}; ${left === 1 ? 'one more' : `${left} more`} didn’t save: ${err}` : err, names.length ? undo : undefined);
-    else if (names.length) say(`${verb} ${what} to ${label(sid)}`, undo);
+    else if (names.length) say(`${verb} ${what} to ${label(sid)}${noExact}`, undo);
     go(sid, added[0]?.id ?? moved[0]?.it.id ?? lines[0]?.move?.id ?? null);
   };
 
@@ -568,7 +581,7 @@ export default function App() {
     const from = it.spotId;
     if (!spotOf.has(to)) { say('That spot is gone (maybe deleted on the other phone)'); return; }
     store.move(it.id, to).then(() => {
-      say(`Moved “${it.name}” to ${label(to)}`, () => { setToast(null); if (spotOfRef.current.has(from)) safely(store.move(it.id, from)); else say('Its old spot is gone'); });
+      say(`Moved “${it.name}” to ${label(to)}`, () => { setToast(null); if (spotOfRef.current.has(from)) safely(store.move(it.id, from, it.detail ?? null)); else say('Its old spot is gone'); });
       go(to, it.id);
     }, e => say(String(e.message || e)));
   };
@@ -591,7 +604,7 @@ export default function App() {
     const what = !things.length ? '' : to ? `, ${things.length === 1 ? 'its thing' : 'its things'} went to ${label(to)}` : things.length === 1 ? ' and the thing in it' : ` and the ${things.length} things in it`;
     say(`Deleted the pin “${keep.name}”${what}`, () => {
       setToast(null);
-      safely(store.saveSpot(keep).then(() => Promise.all(things.map(t => (to ? store.move(t.id, pid) : store.restore(t))))));
+      safely(store.saveSpot(keep).then(() => Promise.all(things.map(t => (to ? store.move(t.id, pid, t.detail ?? null) : store.restore(t))))));
     });
   };
   // a built-in spot's dot can be hidden (it still shows when it's open or a search finds it)
@@ -835,7 +848,7 @@ export default function App() {
                       <button key={it.id} className="row" onClick={() => (s ? go(it.spotId, it.id) : openThing(it.id))}>
                         <span>{it.name}{it.category && <em className="tag">{it.category}</em>}{it.lentTo && <em className="tag lent">lent out</em>}</span>
                         <small>{it.lentTo && s ? `Lent to ${it.lentTo} ${since(it.lentAt)}, goes back in ${s.label}`
-                          : s ? `${s.label}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Lost: its spot is gone. Tap to move it'}</small>
+                          : s ? `${s.label}${it.detail ? ` (${it.detail.charAt(0).toLowerCase() + it.detail.slice(1)})` : ''}, ${place(s.room, where(it.spotId)).toLowerCase()}` : 'Lost: its spot is gone. Tap to move it'}</small>
                       </button>
                     );
                   })}
@@ -891,7 +904,7 @@ export default function App() {
       ) : dictating ? (
         <DictateCard
           key={String(dictating.id)} listener={dictating} again={() => new Listener()}
-          spots={spots} items={items} levelOf={levelOf} placeOf={placeOf}
+          spots={spots} items={items} levelOf={levelOf} placeOf={placeOf} understand={store.kind === 'real' ? understand : undefined}
           onSave={saveHeard} onCancel={() => setDictating(null)}
         />
       ) : spot && !typing ? (
@@ -1256,9 +1269,9 @@ function SpotCard(p: {
   const found = p.items.find(i => i.id === p.hi);
   const rowClass = (it: Item) => `${it.id === p.hi ? 'hi' : ''}${p.editId === it.id ? ' open' : ''}${it.lentTo ? ' lent' : ''}`;
   const what = (it: Item) => `${it.name}${it.id === p.hi ? ', found' : ''}${it.lentTo ? `, lent to ${it.lentTo}` : ''}: move, edit or throw out`;
-  // "Found it. Clothes. Mimi moved it here 3 h ago, from Stair cupboard"
+  // "Found it. Section 3, drawer 2 from the top. Clothes. Mimi moved it here 3 h ago, from Stair cupboard"
   const meta = (it: Item) => {
-    const bits = [it.category, p.note(it)].filter(Boolean).join('. '), hi = it.id === p.hi;
+    const bits = [it.detail, it.category, p.note(it)].filter(Boolean).join('. '), hi = it.id === p.hi;
     return (hi || bits) ? <small className="meta">{hi && <b className="found">Found it.</b>}{hi && bits ? ' ' : ''}{bits}</small> : null;
   };
   const tint = { '--tint': `var(--${p.floor})`, '--tint-t': `var(--${p.floor}-t)` } as CSSProperties;
@@ -1303,7 +1316,7 @@ function SpotCard(p: {
             ))}
           </ul>
           {editing ? <div className="tile-edit">{editor(editing)}</div>
-            : found && (() => { const n = [found.category, p.note(found)].filter(Boolean).join('. '); return n && <p className="note"><b>{found.name}:</b> {n}</p>; })()}
+            : found && (() => { const n = [found.detail, found.category, p.note(found)].filter(Boolean).join('. '); return n && <p className="note"><b>{found.name}:</b> {n}</p>; })()}
         </>
       ) : (
         <ul className="things">
@@ -1344,15 +1357,17 @@ function Pic({ it, big }: { it: Item; big?: boolean }) {
   return <span className={`pic${big ? ' big' : ''}${e ? '' : ' letter'}`} aria-hidden="true">{e ?? ([...it.name.trim()][0] ?? '?').toUpperCase()}</span>;
 }
 
-// "Edit" in a thing's menu: its name and its category
+// "Edit" in a thing's menu: its name, where exactly it is in the spot, and its category
 function ThingEditor(p: { it: Item; categories: string[]; onDone: (patch: ItemEdit | null) => void }) {
   const [name, setName] = useState(p.it.name);
+  const [exact, setExact] = useState(p.it.detail ?? '');
   const [cat, setCat] = useState(p.it.category ?? '');
   const listId = 'cats-' + p.it.id;
   const done = () => {
     const patch: ItemEdit = {};
-    const n = name.trim(), c = cat.trim();
+    const n = name.trim(), c = cat.trim(), x = exact.trim() || null;
     if (n && n !== p.it.name) patch.name = n;
+    if (x !== (p.it.detail ?? null)) patch.detail = x;
     const cc = c ? capital(c) : null;
     if (cc !== p.it.category) patch.category = cc;
     p.onDone(Object.keys(patch).length ? patch : null);
@@ -1360,6 +1375,7 @@ function ThingEditor(p: { it: Item; categories: string[]; onDone: (patch: ItemEd
   return (
     <form className="editor" onSubmit={e => { e.preventDefault(); done(); }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); p.onDone(null); } }}>
       <label><span>Name</span><input autoFocus value={name} onChange={e => setName(e.target.value)} maxLength={200} /></label>
+      <label><span>Inside</span><input value={exact} onChange={e => setExact(e.target.value)} placeholder="Like: top shelf, left" maxLength={120} /></label>
       <label><span>Category</span><input value={cat} onChange={e => setCat(e.target.value)} list={listId} placeholder="None" maxLength={40} /></label>
       <datalist id={listId}>{p.categories.map(c => <option key={c} value={c} />)}</datalist>
       <div className="row-btns">

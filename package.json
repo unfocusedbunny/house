@@ -11,6 +11,7 @@
     "model": "node scripts/build-model.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@supabase/supabase-js": "^2.120.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
