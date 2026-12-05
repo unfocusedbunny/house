@@ -20,6 +20,8 @@ export interface Store {
   move(id: string, spotId: string): Promise<void>;
   edit(id: string, patch: ItemEdit): Promise<void>;   // rename, or change its category
   remove(id: string): Promise<void>;
+  // Undo of a delete: the same thing back, with its id, category and who has it if it's lent out (code review, Dec 5)
+  restore(it: Item): Promise<void>;
   lend(id: string, to: string | null): Promise<void>;   // null: you got it back
   subscribeSpots(cb: (spots: CustomSpot[]) => void): () => void;
   saveSpot(s: CustomSpot): Promise<void>;   // new pin, or a new name
@@ -106,6 +108,7 @@ export class DemoStore implements Store {
     this.itemSubs.emit();
   }
   async remove(id: string) { this.items = this.items.filter(i => i.id !== id); this.itemSubs.emit(); }
+  async restore(it: Item) { this.items = [it, ...this.items.filter(i => i.id !== it.id)].sort((a, b) => b.updatedAt - a.updatedAt); this.itemSubs.emit(); }
   subscribeSpots(cb: (spots: CustomSpot[]) => void) { return this.spotSubs.add(cb); }
   async saveSpot(s: CustomSpot) { this.spots = [...this.spots.filter(x => x.id !== s.id), s]; this.spotSubs.emit(); }
   async removeSpot(id: string) { this.spots = this.spots.filter(x => x.id !== id); this.spotSubs.emit(); }

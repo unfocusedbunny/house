@@ -588,6 +588,14 @@ export class HouseView {
     return out;
   }
 
+  /** The dots were just switched on (or a search lit some up) while nothing moved: the wall check was last made
+   *  for another view, so make it again now, not only after the next drawn frame (code review, Dec 5). */
+  recheckDots() {
+    if (this.disposed) return;
+    clearTimeout(this.behindTimer);
+    this.behindTimer = window.setTimeout(() => this.checkBehind(), 30);
+  }
+
   // Which dots sit behind something solid (a wall, the roof, the house seen from the street). One ray per dot
   // that could show, run once the view has stopped moving, so turning the house costs nothing extra.
   private checkBehind() {
