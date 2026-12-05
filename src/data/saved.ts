@@ -30,6 +30,7 @@ export class SavedStore implements Store {
   move() { return this.no(); }
   edit() { return this.no(); }
   remove() { return this.no(); }
+  restore() { return this.no(); }
   lend() { return this.no(); }
   saveSpot() { return this.no(); }
   removeSpot() { return this.no(); }

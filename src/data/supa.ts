@@ -250,6 +250,23 @@ export class SupaStore implements Store {
       throw new Error(!error ? 'Nothing saved: it was deleted on the other phone.' : missing(error) ? SETUP : fail + error.message);
     }
   }
+  // Undo of a delete: the same thing again, under its own id, still lent out if it was. (The database stamps it as
+  // put there just now: when it was put there and since when it's lent start again.)
+  async restore(it: Item) {
+    this.online();
+    const back: Item = { ...it, updatedAt: Date.now() };
+    this.items = sortItems([back, ...this.items.filter(i => i.id !== it.id)]); this.pending.set(it.id, back); this.emit();
+    const row: Record<string, unknown> = { id: it.id, name: it.name, spot_id: it.spotId };
+    if (it.category) row.category = it.category;
+    if (it.lentTo && !this.cols) row.lent_to = it.lentTo;   // (lending needs 05_moved_and_lent.sql)
+    const { error } = await this.sb.from('items').insert(row);
+    this.pending.delete(it.id);
+    if (error) {
+      if (this.items.includes(back)) { this.items = this.items.filter(i => i !== back); this.emit(); }
+      throw new Error(missing(error) ? SETUP : 'Could not bring it back: ' + error.message);
+    }
+    this.save();   // (now it's in the database, it goes in the copy for no signal too)
+  }
   async remove(id: string) {
     this.online();
     const prev = this.items.find(i => i.id === id);
