@@ -155,11 +155,15 @@ export default function App() {
       real.current?.store.stop();
       const st = new m.SupaStore(session.user.id, session.user.email ?? 'you');
       real.current = { store: st, userId: session.user.id };
-      // with the saved copy showing, a barely-there signal shouldn't keep it waiting: after 10 s it counts as no signal
-      const slow = showingSaved(session.user.id) ? new Promise<never>((_, no) => setTimeout(() => no(new Error('slow')), 10000)) : null;
-      try { await (slow ? Promise.race([st.start(), slow]) : st.start()); } catch (e) {
-        if (real.current?.store === st) real.current = null;   // so the next try starts fresh
+      // a barely-there signal shouldn't keep you waiting: after 10 s (with the saved copy showing; 20 s the first time
+      // on this device) it counts as no signal
+      const wait = showingSaved(session.user.id) ? 10000 : 20000;
+      const slow = new Promise<never>((_, no) => setTimeout(() => no(new Error('it took too long')), wait));
+      try { await Promise.race([st.start(), slow]); } catch (e) {
+        const mine = real.current?.store === st;
+        if (mine) real.current = null;   // so the next try starts fresh
         st.stop();
+        if (!mine) return;   // logged out (or replaced) meanwhile: leave the screen as that left it
         const sv = showingSaved(session.user.id);
         if (sv) { keepSaved(sv); return; }   // no signal (or the database didn't answer): the saved copy stays
         // Nothing saved on this device yet (the first login here): never fall back to the sample house, where
@@ -168,7 +172,9 @@ export default function App() {
         const none = new SavedStore({ userId: session.user.id, email: session.user.email ?? 'you', at: 0, items: [], spots: [], people: [] });
         setEmail(session.user.email ?? 'you'); setStore(none); setLoginOpen(false); closeAll();
         keepSaved(none);
-        console.warn('Your list did not load:', e);
+        // not the signal but something else (the database answered with an error): say what; it's still tried again
+        const why = String((e as Error).message || e);
+        if (navigator.onLine && !/fetch|network|load failed|too long/i.test(why)) say(`Your list didn’t load yet (${why}). Trying again every half minute.`);
         return;
       }
       if (real.current?.store !== st) return;   // replaced while loading
