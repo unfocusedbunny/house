@@ -85,6 +85,7 @@ export default function App() {
   const [tour, setTour] = useState(() => !seenTour());
   const [cardView, setCardView] = useState<CardView>(cardViewAtStart);
   useEffect(() => { try { localStorage.setItem(VIEW_KEY, cardView); } catch { /* fine */ } }, [cardView]);
+  useKeyboardInset();
   // the help card and the login card close on Escape or a tap anywhere else
   useEffect(() => {
     if (!help && !acct) return;
@@ -1026,6 +1027,34 @@ function SetPassword() {
       <button className="pill" disabled={state === 'saving' || pw.length < 8}>{state === 'saving' ? 'Saving…' : 'Save password'}</button>
     </form>
   );
+}
+
+// The phone's keyboard covers the bottom of the screen without making the page any shorter, so a card at the
+// bottom (or a long one) would sit under it, as Mimi found with "Add a thing" from the round menu (Dec 5).
+// While it's up, the page gets a "kb" class and the keyboard's height, and the card moves up above it.
+function useKeyboardInset() {
+  useEffect(() => {
+    const vv = window.visualViewport, root = document.documentElement;
+    if (!vv) return;
+    const on = () => {
+      const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      const open = kb > 80;
+      root.style.setProperty('--kb', `${kb}px`);
+      root.style.setProperty('--vtop', `${Math.round(vv.offsetTop)}px`);
+      root.style.setProperty('--vh', `${Math.round(vv.height)}px`);
+      if (root.classList.contains('kb') !== open) root.classList.toggle('kb', open);
+      requestAnimationFrame(() => {
+        // the box you're typing in stays in sight inside the card, and the dotted line follows the card
+        const a = document.activeElement as HTMLElement | null;
+        if (open && a?.closest('.card')) a.scrollIntoView({ block: 'nearest' });
+        redrawTether?.();
+      });
+    };
+    vv.addEventListener('resize', on);
+    vv.addEventListener('scroll', on);
+    on();
+    return () => { vv.removeEventListener('resize', on); vv.removeEventListener('scroll', on); root.classList.remove('kb'); };
+  }, []);
 }
 
 // ---------- find my stuff ----------

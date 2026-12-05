@@ -461,6 +461,11 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
   .lhouse { --k: .85; }
 }
 
+/* the phone's keyboard is up (see useKeyboardInset): a card ends above it, and never runs off the top of what you can see */
+.kb .card { max-height: calc(var(--vtop) + var(--vh) - 76px - var(--st) - 8px); }
+@media (max-width: 819px) {
+  .kb .card { bottom: calc(var(--kb) + 8px); max-height: calc(var(--vh) - 16px); animation: none; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* ---------- line lab (outline experiments: ?lab, or any branch preview) ---------- */
