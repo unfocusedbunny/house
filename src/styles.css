@@ -251,6 +251,24 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
   overflow: auto; overscroll-behavior: contain; border-radius: 22px; padding: 14px 16px 12px; animation: pop .18s ease-out; transform-origin: top right; }
 .card.glass { background: var(--card-bg); }
 .card .grab { display: none; }
+/* the spot card can be dragged on a laptop (by its grab bar or its name) */
+@media (min-width: 820px) {
+  .card[data-drag] .grab { display: block; width: 36px; height: 5px; border-radius: 3px; background: rgba(60, 60, 67, .22); margin: -6px auto 8px; }
+  .card[data-drag] :is(.grab, .head) { cursor: grab; touch-action: none; }
+  .card[data-drag] .head button { cursor: pointer; }
+  .card[data-drag] .head form { cursor: auto; }
+  .card[data-drag] .head input { cursor: text; }
+}
+.card.dragging, .card.dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.card.dragging { box-shadow: 0 18px 50px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .06); }
+/* the dotted line from the open dot to its card, in the floor's colour with a white rim so it shows on grass and gravel */
+.tether { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: visible; color: var(--ground); }
+.tether[data-f=up] { color: var(--up); }
+.tether[data-f=attic] { color: var(--attic); }
+.tether[data-f=garden] { color: var(--garden); }
+.tether line { stroke-linecap: round; stroke-dasharray: 0 8; }
+.tether .halo { stroke: #fff; stroke-width: 6.5; }
+.tether .ln { stroke: currentColor; stroke-width: 3.5; }
 .card .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .card h2 { font: 700 28px/1.1 var(--ui); letter-spacing: -.02em; color: var(--tint-t); margin: 0; overflow-wrap: anywhere; }
 .card .sub { margin: 3px 0 0; color: var(--l2); font-size: 15px; }
@@ -443,6 +461,11 @@ button.mrow .ico { width: 22px; height: 22px; color: var(--ico); }
   .lhouse { --k: .85; }
 }
 
+/* the phone's keyboard is up (see useKeyboardInset): a card ends above it, and never runs off the top of what you can see */
+.kb .card { max-height: calc(var(--vtop) + var(--vh) - 76px - var(--st) - 8px); }
+@media (max-width: 819px) {
+  .kb .card { bottom: calc(var(--kb) + 8px); max-height: calc(var(--vh) - 16px); animation: none; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* ---------- line lab (outline experiments: ?lab, or any branch preview) ---------- */
