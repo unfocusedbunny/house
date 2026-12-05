@@ -1344,7 +1344,7 @@ function ThingEditor(p: { it: Item; categories: string[]; onDone: (patch: ItemEd
   return (
     <form className="editor" onSubmit={e => { e.preventDefault(); done(); }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); p.onDone(null); } }}>
       <label><span>Name</span><input autoFocus value={name} onChange={e => setName(e.target.value)} maxLength={200} /></label>
-      <label><span>Exactly where</span><input value={exact} onChange={e => setExact(e.target.value)} placeholder="Like: top shelf, left" maxLength={120} /></label>
+      <label><span>Inside</span><input value={exact} onChange={e => setExact(e.target.value)} placeholder="Like: top shelf, left" maxLength={120} /></label>
       <label><span>Category</span><input value={cat} onChange={e => setCat(e.target.value)} list={listId} placeholder="None" maxLength={40} /></label>
       <datalist id={listId}>{p.categories.map(c => <option key={c} value={c} />)}</datalist>
       <div className="row-btns">

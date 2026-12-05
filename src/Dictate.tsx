@@ -171,7 +171,7 @@ export function DictateCard(p: {
         </>
       ) : (
         <form className="editor heard" onSubmit={e => { e.preventDefault(); save(); }}>
-          {byRules && <p className="meta">Claude didn’t answer this time, so the simple word rules had a go.</p>}
+          {byRules && <p className="hint">Claude didn’t answer this time, so the simple word rules had a go.</p>}
           <ul className="said">
             {lines!.map(l => {
               const { options, move } = lineInfo(l);
@@ -203,8 +203,8 @@ export function DictateCard(p: {
             </select>
           </label>
           {detail !== null && (
-            <label className="goes"><span>Exactly where</span>
-              <input value={detail} onChange={e => setDetail(e.target.value)} maxLength={120} aria-label="Exactly where in it" />
+            <label className="goes"><span>Inside</span>
+              <input value={detail} onChange={e => setDetail(e.target.value)} maxLength={120} aria-label="Where exactly inside it" />
             </label>
           )}
           {spot ? <p className="where">{p.placeOf(spot)}</p> : ranked.length > 0 && (
