@@ -9,6 +9,7 @@ Run the files in order in Supabase → SQL Editor (paste, Run). Each one is safe
 4. `04_hidden_dots.sql`: hiding a spot's dot.
 5. `05_moved_and_lent.sql`: who moved each thing, when and from where, and lending. Put your own email in its last-but-one
    line first (the other member gets the second name).
+6. `06_exact_place.sql`: where exactly a thing is inside its spot ("Section 3, drawer 2 from the top").
 
 ## Login emails with a code
 

@@ -1,10 +1,13 @@
 // Saying where you put something (Mimi, Dec 4): tap the mic, say "gloves, scarf and hat in the upstairs wardrobe",
-// check what it understood, tap Save. The browser does the listening (its own speech recognition, free, no key);
-// src/data/parse.ts works out what went where. Nothing is saved until you tap Save.
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+// check what it understood, tap Save. The browser does the listening (its own speech recognition, free, no key).
+// Claude works out what went where, and where exactly inside the spot (Mimi, Dec 5: "the third section of the
+// wardrobe, drawer 2 from the top"); see src/data/ai.ts. When Claude can't answer, the word rules in
+// src/data/parse.ts have a go. Nothing is saved until you tap Save.
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SpotDef } from './data/spots';
 import type { Item } from './data/store';
 import { hear, sameThings } from './data/parse';
+import type { Understood } from './data/ai';
 import type { Level } from './three/HouseView';
 import { Ico } from './Controls';
 
@@ -72,32 +75,55 @@ let keys = 0;
 export function DictateCard(p: {
   listener: Listener; again: () => Listener | null;
   spots: SpotDef[]; items: Item[]; levelOf: (id: string) => Level | undefined; placeOf: (s: SpotDef) => string;
-  onSave: (lines: Saved[], spotId: string) => void; onCancel: () => void;
+  understand?: (said: string) => Promise<Understood | null>;   // Claude (logged in only); without it, the word rules
+  onSave: (lines: Saved[], spotId: string, detail: string) => void; onCancel: () => void;
 }) {
   const [listener, setListener] = useState(p.listener);
   const heard = useSyncExternalStore(listener.subscribe, () => listener.state);
-  const [lines, setLines] = useState<Line[] | null>(null);   // null while listening
+  const [lines, setLines] = useState<Line[] | null>(null);   // null while listening (and while Claude thinks)
   const [sid, setSid] = useState<string | null>(null);
   const [ranked, setRanked] = useState<SpotDef[]>([]);
+  const [detail, setDetail] = useState<string | null>(null);   // where exactly inside the spot: "Section 3, drawer 2 from the top" (null: not said)
   const [said, setSaid] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [byRules, setByRules] = useState(false);   // Claude was asked but didn't answer: say so, quietly
+  const asked = useRef<Listener | null>(null);   // the go at listening whose sentence is being (or was) worked out
 
-  // when it stops listening: work out what you said
+  // when it stops listening: work out what you said (Claude first, the word rules if it can't answer)
+  const { spots, levelOf, understand } = p;
   useEffect(() => {
-    if (!heard.done || lines || !heard.text) return;
-    const h = hear(heard.text, p.spots, p.levelOf);
-    setSaid(heard.text);
-    setLines(h.things.map(name => ({ key: ++keys, name: name.charAt(0).toUpperCase() + name.slice(1), use: null })));
-    setSid(h.spot?.id ?? null);
-    setRanked(h.ranked.filter(r => r.score > 0).slice(0, 4).map(r => r.spot));
-  }, [heard, lines, p.spots, p.levelOf]);
+    if (!heard.done || !heard.text || asked.current === listener) return;
+    asked.current = listener;
+    const text = heard.text, mine = listener;
+    setSaid(text);
+    const show = (u: Understood | null) => {
+      if (asked.current !== mine) return;   // "Say it again" meanwhile: this answer is for the old sentence
+      const h = hear(text, spots, levelOf);   // (also its "did you mean" guesses, when Claude has none)
+      const byId = (id: string) => spots.find(s => s.id === id);
+      const things = u?.things.length ? u.things : h.things;
+      setLines(things.map(name => ({ key: ++keys, name: name.charAt(0).toUpperCase() + name.slice(1), use: null })));
+      setSid(u ? u.spot && byId(u.spot) ? u.spot : null : h.spot?.id ?? null);
+      const maybe = (u?.maybe ?? []).map(byId).filter((s): s is SpotDef => !!s);
+      setRanked(maybe.length ? maybe : h.ranked.filter(r => r.score > 0).slice(0, 4).map(r => r.spot));
+      setDetail(u?.detail || null);
+      setByRules(!u && !!understand);
+      setThinking(false);
+    };
+    if (!understand) { show(null); return; }
+    setThinking(true);
+    understand(text).then(show, () => show(null));
+  }, [heard, listener, spots, levelOf, understand]);
   useEffect(() => () => listener.cancel(), [listener]);   // closing the card stops the mic
 
-  const tryAgain = () => { const l = p.again(); if (!l) return; setLines(null); setSid(null); setRanked([]); setListener(l); };
+  const tryAgain = () => {
+    const l = p.again(); if (!l) return;
+    asked.current = null; setLines(null); setSid(null); setRanked([]); setDetail(null); setThinking(false); setByRules(false); setListener(l);
+  };
   // (a spot deleted meanwhile, maybe on the other phone, counts as not picked)
   const spot = sid ? p.spots.find(s => s.id === sid) : undefined;
   const at = spot ? spot.id : null;
   // the spots by floor and room, for the "Goes in" list
-  const { spots, placeOf } = p;
+  const { placeOf } = p;
   const groups = useMemo(() => {
     const g = new Map<string, SpotDef[]>();
     for (const s of spots) { const k = placeOf(s); g.set(k, [...(g.get(k) ?? []), s]); }
@@ -110,7 +136,7 @@ export function DictateCard(p: {
     return { options, move: use === 'new' ? null : options.find(o => o.id === use) ?? null };
   };
   const ready = (lines ?? []).filter(l => l.name.trim());
-  const save = () => { if (at && ready.length) p.onSave(ready.map(l => ({ name: l.name.trim(), move: lineInfo(l).move })), at); };
+  const save = () => { if (at && ready.length) p.onSave(ready.map(l => ({ name: l.name.trim(), move: lineInfo(l).move })), at, (detail ?? '').trim()); };
   const edit = (key: number, patch: Partial<Line>) => setLines(ls => ls!.map(l => (l.key === key ? { ...l, ...patch } : l)));
 
   const listening = !lines;
@@ -120,13 +146,18 @@ export function DictateCard(p: {
       <div className="grab" aria-hidden="true" />
       <div className="head">
         <div>
-          <h2>{listening ? (failed ? 'Didn’t catch that' : 'Listening…') : 'Is this right?'}</h2>
-          <p className="sub">{listening ? 'Say it like: winter boots in the upstairs wardrobe' : <>You said: <q>{said}</q></>}</p>
+          <h2>{thinking ? 'Working it out…' : listening ? (failed ? 'Didn’t catch that' : 'Listening…') : 'Is this right?'}</h2>
+          <p className="sub">{listening && !thinking ? 'Say it like: winter boots in the upstairs wardrobe' : <>You said: <q>{said}</q></>}</p>
         </div>
         <div className="tools"><button className="iconbtn" aria-label="Cancel" onClick={p.onCancel}><Ico n="x" /></button></div>
       </div>
 
-      {listening ? (
+      {thinking ? (
+        <>
+          <p className="live wait" aria-live="polite"><MicIcon />One moment…</p>
+          <div className="row-btns"><button className="link" onClick={p.onCancel}>Cancel</button></div>
+        </>
+      ) : listening ? (
         <>
           {failed
             ? <p className="hint" role="alert">{PROBLEM[heard.error ?? 'no-speech'] ?? 'Something went wrong while listening.'}</p>
@@ -140,6 +171,7 @@ export function DictateCard(p: {
         </>
       ) : (
         <form className="editor heard" onSubmit={e => { e.preventDefault(); save(); }}>
+          {byRules && <p className="meta">Claude didn’t answer this time, so the simple word rules had a go.</p>}
           <ul className="said">
             {lines!.map(l => {
               const { options, move } = lineInfo(l);
@@ -170,6 +202,11 @@ export function DictateCard(p: {
               ))}
             </select>
           </label>
+          {detail !== null && (
+            <label className="goes"><span>Exactly where</span>
+              <input value={detail} onChange={e => setDetail(e.target.value)} maxLength={120} aria-label="Exactly where in it" />
+            </label>
+          )}
           {spot ? <p className="where">{p.placeOf(spot)}</p> : ranked.length > 0 && (
             <div className="chips">
               <span className="lead">Did you mean</span>
